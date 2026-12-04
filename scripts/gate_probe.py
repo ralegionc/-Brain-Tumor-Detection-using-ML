@@ -7,7 +7,12 @@ set with gates ablated at test time: "mean" replaces every gate map by its per-s
 mean; on seed 0, "mean_L1".."mean_L4" ablate one level (1 = finest) and "ones" opens all gates.
 Writes results/gate_profile.csv and runs/<model>/ablate_<variant>_metrics.csv; finished
 passes are skipped, so the script can be stopped and restarted.
+
+Round 8 (H25a) profiles other runs into another file, intact pass only:
+    python scripts/gate_probe.py --models r8_vgg16_ag_dice_bce_s0_gsup ... --profile results/round8/gate_profile.csv --intact-only
 """
+import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -21,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from seg.data import Slices  # noqa: E402
 from seg.metrics import error_patterns, volume_metrics  # noqa: E402
-from seg.models import SegNet  # noqa: E402
+from seg.models import from_config  # noqa: E402
 
 MODELS = [f"{e}_ag_dice_bce_s{s}" for e in ["inceptionv3", "vgg16"] for s in range(3)]
 BINS = ["in_deep", "in_edge", "out_edge", "out_mid", "out_far", "outside_brain"]
@@ -54,12 +59,14 @@ def run(model, ds, variant, profile=None, bs=32):
         counts = np.zeros_like(sums)
         for i in range(0, len(rows), bs):
             x, y = ds.batch(rows[i:i + bs])
-            probs.append(torch.sigmoid(model(x))[:, 0].numpy())
+            dev = next(model.parameters()).device
+            probs.append(torch.sigmoid(model(x.to(dev)).float())[:, 0].cpu().numpy())
             if profile is None:
                 continue
             gt = y[:, 0].numpy().astype(bool)
             brain = (x != 0).any(1).numpy()
-            alphas = [F.interpolate(g.last_alpha, size=x.shape[-2:], mode="bilinear", align_corners=False)[:, 0].numpy()
+            alphas = [F.interpolate(g.last_alpha.float(), size=x.shape[-2:], mode="bilinear",
+                                    align_corners=False)[:, 0].cpu().numpy()
                       for g in gates]
             for j in np.nonzero(gt.any((1, 2)))[0]:
                 b = bins_of(gt[j], brain[j], ds.spacing[-1])
@@ -78,18 +85,28 @@ def run(model, ds, variant, profile=None, bs=32):
 
 
 def main():
-    torch.set_num_threads(int(sys.argv[1]) if len(sys.argv) > 1 else 8)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("threads", type=int, nargs="?", default=8)
+    ap.add_argument("--models", nargs="+", default=MODELS, help="run folder names")
+    ap.add_argument("--profile", default=str(PROFILE))
+    ap.add_argument("--intact-only", action="store_true")
+    a = ap.parse_args()
+    torch.set_num_threads(a.threads)
+    profile_path = Path(a.profile)
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
     ds = Slices("test")
-    prof = pd.read_csv(PROFILE) if PROFILE.exists() else pd.DataFrame(columns=["model"])
-    for name in MODELS:
+    prof = pd.read_csv(profile_path) if profile_path.exists() else pd.DataFrame(columns=["model"])
+    for name in a.models:
         out = ROOT / "runs" / name
-        variants = ["intact", "mean"] + (["mean_L1", "mean_L2", "mean_L3", "mean_L4", "ones"] if name.endswith("_s0") else [])
+        variants = ["intact"] if a.intact_only else (
+            ["intact", "mean"] + (["mean_L1", "mean_L2", "mean_L3", "mean_L4", "ones"] if name.endswith("_s0") else []))
         todo = [v for v in variants if not (out / f"ablate_{v}_metrics.csv").exists()]
         if not todo:
             continue
-        model = SegNet(name.split("_")[0], True, pretrained=False)
-        model.load_state_dict(torch.load(out / "final.pt", weights_only=True))
-        model.eval()
+        model = from_config(json.load(open(out / "config.json")))
+        model.load_state_dict(torch.load(out / "final.pt", weights_only=True, map_location="cpu"))
+        model.to(dev).eval()
         for v in todo:
             print(name, v, flush=True)
             rec = [] if v == "intact" else None
@@ -97,7 +114,7 @@ def main():
             df.to_csv(out / f"ablate_{v}_metrics.csv", index=False)
             if rec is not None:
                 prof = pd.concat([prof[prof.model != name], pd.DataFrame(rec).assign(model=name)])
-                prof.to_csv(PROFILE, index=False)
+                prof.to_csv(profile_path, index=False)
             print(f"  dice {df.dice.mean():.4f} boundary FP {df.fp_boundary_ml.mean():.3f} "
                   f"distant FP {df.fp_distant_ml.mean():.3f}", flush=True)
 

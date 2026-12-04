@@ -14,12 +14,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+import torch.nn.functional as F
 
 from . import ROOT
 from .data import CHANNELS, DATASETS, Slices, train_patients
 from .losses import LOSSES
 from .metrics import error_patterns, volume_metrics
-from .models import SegNet
+from .models import SegNet, from_config
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -29,6 +30,10 @@ def run_name(a):
     pre = "" if (a.data, a.target) == ("msd", "wt") else f"{a.data}-{a.target}_"
     post = "" if a.in_scale == 1 else f"_x{a.in_scale}"
     post += f"_c{a.context}" if a.context else ""
+    post += f"g{a.context_gap}" if a.context and getattr(a, "context_gap", 1) != 1 else ""
+    post += "_sattn" if getattr(a, "slice_attn", False) else ""
+    post += "_mirror" if getattr(a, "mirror", False) else ""
+    post += "_gsup" if getattr(a, "gate_sup", 0) else ""
     post += f"_f{round(a.train_frac * 100)}" if a.train_frac < 1 else ""
     post += f"_{Path(a.bank).name}" if a.bank else ""
     return f"{pre}{a.encoder}_{'ag' if a.attention else 'plain'}_{a.loss}_s{a.seed}{post}"
@@ -44,8 +49,9 @@ def predict_volume(model, ds, rows, bs=32):
     return np.concatenate(probs)
 
 
-def evaluate(model, out, split="test", keep_maps=6, limit=0, data="msd", target="wt", context=0):
-    ds = Slices(split, DATASETS[data], target, CHANNELS.get(data), context)
+def evaluate(model, out, split="test", keep_maps=6, limit=0, data="msd", target="wt", context=0, gap=1, tag=""):
+    """tag: file prefix instead of the split name (other datasets, ablations)."""
+    ds = Slices(split, DATASETS[data], target, CHANNELS.get(data), context, gap)
     model.eval()
     rows_out = []
     maps = {}
@@ -61,8 +67,9 @@ def evaluate(model, out, split="test", keep_maps=6, limit=0, data="msd", target=
         if k % 20 == 0:
             print(f"  eval {k} {case} dice={r['dice']:.3f} hd95={r['hd95']:.1f}", flush=True)
     df = pd.DataFrame(rows_out)
-    df.to_csv(out / f"{split}_metrics.csv", index=False)
-    np.savez_compressed(out / f"{split}_probmaps.npz", **maps)
+    df.to_csv(out / f"{tag or split}_metrics.csv", index=False)
+    if keep_maps:
+        np.savez_compressed(out / f"{tag or split}_probmaps.npz", **maps)
     return df
 
 
@@ -91,17 +98,23 @@ def main(argv=None):
     ap.add_argument("--train-frac", type=float, default=1.0, help="train on this share of the training patients")
     ap.add_argument("--bank", default="", help="folder of extra training slices (scripts/build_bank.py)")
     ap.add_argument("--bank-frac", type=float, default=0.25, help="chance that a sample is drawn from the bank")
+    ap.add_argument("--context-gap", type=int, default=1, help="neighbour distance in slices (1 mm each) for --context")
+    ap.add_argument("--mirror", action="store_true", help="round 8 arm M: left-right mirror attention")
+    ap.add_argument("--slice-attn", action="store_true", help="round 8 arm Z: attention over neighbour slices")
+    ap.add_argument("--gate-sup", type=float, default=0.0, help="round 8 arm S: weight of the gate supervision loss")
     a = ap.parse_args(argv)
+    assert not a.slice_attn or a.context == 1, "--slice-attn needs --context 1"
+    assert not a.gate_sup or a.attention, "--gate-sup needs --attention"
     torch.set_num_threads(a.threads)
 
     out = ROOT / (a.out or f"runs/{run_name(a)}")
     out.mkdir(parents=True, exist_ok=True)
     if a.eval_only:  # re-score saved weights after a metric change
         torch.set_num_threads(a.threads)
-        model = SegNet(a.encoder, a.attention, pretrained=False, in_scale=a.in_scale, in_ch=3 + 6 * a.context)
+        model = from_config(vars(a))
         model.load_state_dict(torch.load(out / "final.pt", weights_only=True, map_location="cpu"))
         model.to(DEVICE)
-        df = evaluate(model, out, limit=a.eval_limit, data=a.data, target=a.target, context=a.context)
+        df = evaluate(model, out, limit=a.eval_limit, data=a.data, target=a.target, context=a.context, gap=a.context_gap)
         print(out.name, "re-scored, test dice mean", round(df["dice"].mean(), 4))
         return
     if (out / "test_metrics.csv").exists():
@@ -110,12 +123,13 @@ def main(argv=None):
     json.dump(vars(a), open(out / "config.json", "w"), indent=1)
 
     torch.manual_seed(a.seed)
-    model = SegNet(a.encoder, a.attention, pretrained=True, in_scale=a.in_scale, in_ch=3 + 6 * a.context).to(DEVICE)
+    model = from_config(vars(a), pretrained=True).to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     lr_at = lambda s: min(1.0, (s + 1) / a.warmup) * 0.5 * (1 + math.cos(math.pi * s / a.steps))
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_at)
     loss_fn = LOSSES[a.loss]
-    train, val = (Slices(s, DATASETS[a.data], a.target, CHANNELS.get(a.data), a.context) for s in ["train", "val"])
+    train, val = (Slices(s, DATASETS[a.data], a.target, CHANNELS.get(a.data), a.context, a.context_gap)
+                  for s in ["train", "val"])
     pool = (np.flatnonzero(train.index.case.isin(train_patients(train.index.case, a.train_frac)))
             if a.train_frac < 1 else None)  # rows of the kept patients
     val_idx = np.random.default_rng(123).choice(len(val), min(256, len(val)), replace=False)
@@ -154,13 +168,21 @@ def main(argv=None):
         with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
             logits = model(x)
         loss = loss_fn(logits.float(), y)
+        rec = {}
+        if a.gate_sup:  # teach each gate where the tumour is: mask dilated by 2 px, max-pooled to the gate's size
+            t = F.max_pool2d(y, 5, stride=1, padding=2)
+            sup = torch.stack([F.binary_cross_entropy(al.float().clamp(1e-6, 1 - 1e-6),
+                                                      F.adaptive_max_pool2d(t, al.shape[-2:]))
+                               for al in model.gate_alphas()]).mean()
+            rec["gate_loss"] = sup.item()
+            loss = loss + a.gate_sup * sup
         opt.zero_grad()
         scaler.scale(loss).backward()
         scaler.step(opt)
         scaler.update()
         sched.step()
         step += 1
-        rec = {"step": step, "loss": loss.item(), "lr": sched.get_last_lr()[0]}
+        rec = {"step": step, "loss": loss.item(), "lr": sched.get_last_lr()[0], **rec}
         if step % a.val_every == 0 or step == a.steps:
             model.eval()
             with torch.no_grad():
@@ -185,7 +207,7 @@ def main(argv=None):
 
     pd.DataFrame(log).to_csv(out / "train_log.csv", index=False)
     torch.save(model.state_dict(), out / "final.pt")
-    df = evaluate(model, out, limit=a.eval_limit, data=a.data, target=a.target, context=a.context)
+    df = evaluate(model, out, limit=a.eval_limit, data=a.data, target=a.target, context=a.context, gap=a.context_gap)
     print(out.name, "test dice mean", round(df["dice"].mean(), 4), "median hd95", round(df["hd95"].median(), 2))
     ck.unlink()  # optimiser state is 3x the model; final.pt is all that is needed now
 

@@ -10,7 +10,7 @@ from . import ROOT
 
 DATA = ROOT / "data" / "slices"
 # msd3: MSD with the LGG channel order (T1w, FLAIR, T1gd); needs scripts/prepare_t1.py
-DATASETS = {"msd": DATA, "lgg": ROOT / "data" / "lgg_slices", "msd3": DATA}
+DATASETS = {"msd": DATA, "lgg": ROOT / "data" / "lgg_slices", "msd3": DATA, "ssa": ROOT / "data" / "ssa_slices"}
 CHANNELS = {"msd3": "t1"}
 
 
@@ -22,11 +22,11 @@ def train_patients(cases, frac):
 
 
 class Slices:
-    def __init__(self, split, root=DATA, target="wt", channels=None, context=0):
+    def __init__(self, split, root=DATA, target="wt", channels=None, context=0, gap=1):
         """target: wt = whole tumour ({split}_y.bin), et = enhancing tumour ({split}_et.bin).
         channels="t1": inputs become T1w, FLAIR, T1gd ({split}_t1.bin plus stored channels 0 and 1).
         context=1: 2.5D, the slices above and below are added as channels (9 in all); at the ends of
-        a volume the missing neighbour is the centre slice."""
+        a volume the missing neighbour is the centre slice. gap: neighbours are this many slices (mm) away."""
         meta = json.load(open(root / "meta.json"))
         n, s = meta["counts"][split], meta["size"]
         self.x = np.memmap(root / f"{split}_x.bin", dtype=np.float16, mode="r", shape=(n, 3, s, s))
@@ -40,8 +40,8 @@ class Slices:
         self.context = context
         if context:
             row = {(c, z): i for i, (c, z) in enumerate(zip(self.index.case, self.index.z))}
-            self.prev = np.array([row.get((c, z - 1), i) for i, (c, z) in enumerate(zip(self.index.case, self.index.z))])
-            self.next = np.array([row.get((c, z + 1), i) for i, (c, z) in enumerate(zip(self.index.case, self.index.z))])
+            self.prev = np.array([row.get((c, z - gap), i) for i, (c, z) in enumerate(zip(self.index.case, self.index.z))])
+            self.next = np.array([row.get((c, z + gap), i) for i, (c, z) in enumerate(zip(self.index.case, self.index.z))])
 
     def __len__(self):
         return len(self.index)

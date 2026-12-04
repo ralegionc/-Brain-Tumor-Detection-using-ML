@@ -500,3 +500,14 @@ My expectation, written down so it can be wrong: H23b and H24b hold (both blocks
 and can be ignored), H25a holds by construction, and H24c fails (round 5 found almost nothing in
 context). H23a and H23d are the ones I am least sure of and most interested in. H26a may fail:
 the LGG effect may have been about the scalp, which BraTS-SSA does not have.
+
+### Round 8 addendum, 2026-12-04, before the full round 8 run
+
+A 60-step smoke run on Kaggle checked the plumbing: every new arm trains, and every extra
+evaluation runs. It is the only time the BraTS-SSA scans were seen by a model before the full
+run, and only by 60-step models whose scores are not used. The orientation check picked the
+scans' own orientation (mean-mask overlap 0.925; the left-right mirror image scored 0.912 and
+every other choice 0.54 to 0.59; the models are trained with left-right flips, so that near tie
+does not matter). BraTS-SSA gives 60 patients and 7,590 slices. Timing from the smoke run puts
+arm Z at about 0.33 s a step, so the full run is close to the 11.5 hour limit; the jobs are
+queued so that, if time runs short, the planting grid for arm Z is the part that is dropped.

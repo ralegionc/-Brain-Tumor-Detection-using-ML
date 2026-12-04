@@ -11,6 +11,7 @@ demo in results/round6/examples.npz. Round 7 scores other models on the same pla
     python scripts/plant.py --seeds 0 1 2 --pattern r7_vgg16_plain_dice_bce_s{}_bank_small --out plants_S.csv
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from scipy import ndimage, signal
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from seg.data import Slices  # noqa: E402
-from seg.models import SegNet  # noqa: E402
+from seg.models import from_config  # noqa: E402
 
 OUT = ROOT / "results" / "round6"
 SIZES = [5, 10, 20, 40, 80]
@@ -112,8 +113,17 @@ def plant(x, ok, img, m, spacing, rng, tries=200):
 def predict(model, x, zs, bs=32):
     """Probabilities for slices zs of volume x (C,Z,H,W)."""
     out = []
+    zs = np.asarray(zs)
+    gap = getattr(model, "gap", 0)
     for i in range(0, len(zs), bs):
-        b = torch.from_numpy(np.ascontiguousarray(x[:, zs[i:i + bs]].transpose(1, 0, 2, 3)))
+        z = zs[i:i + bs]
+        if gap:  # slice attention: neighbours gap slices away, the centre slice where one is missing (as in seg.data)
+            n = x.shape[1]
+            lo, hi = np.where(z - gap >= 0, z - gap, z), np.where(z + gap < n, z + gap, z)
+            sel = np.concatenate([x[:, lo], x[:, z], x[:, hi]], 0)
+        else:
+            sel = x[:, z]
+        b = torch.from_numpy(np.ascontiguousarray(sel.transpose(1, 0, 2, 3)))
         dev = next(model.parameters()).device
         out.append(torch.sigmoid(model(b.to(dev)).float())[:, 0].cpu().numpy())
     return np.concatenate(out)
@@ -145,9 +155,11 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     models = {}
     for s in a.seeds:
-        m = SegNet("vgg16", False, pretrained=False)
-        m.load_state_dict(torch.load(ROOT / "runs" / a.pattern.format(s) / "final.pt", weights_only=True,
-                                     map_location="cpu"))
+        run = ROOT / "runs" / a.pattern.format(s)
+        cfg = json.load(open(run / "config.json"))
+        m = from_config(cfg)
+        m.load_state_dict(torch.load(run / "final.pt", weights_only=True, map_location="cpu"))
+        m.gap = cfg.get("context_gap", 1) if cfg.get("slice_attn") else 0
         models[s] = m.to(DEVICE).eval()
     ds = Slices("test")
     sp = ds.spacing

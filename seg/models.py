@@ -83,11 +83,72 @@ class AttentionGate(nn.Module):
         g = F.interpolate(self.wg(g), size=x.shape[-2:], mode="bilinear", align_corners=False)
         alpha = torch.sigmoid(self.psi(F.relu(self.wx(x) + g)))
         self.last_alpha = alpha.detach()
+        self.alpha = alpha if self.training else None  # round 8: kept with its graph for gate supervision
         if self.ablate == "mean":
             alpha = alpha.mean((-2, -1), keepdim=True)
         elif self.ablate == "ones":
             alpha = torch.ones_like(alpha)
         return x * alpha
+
+
+def zero_conv(cin, cout):
+    c = nn.Conv2d(cin, cout, 1)
+    nn.init.zeros_(c.weight)
+    nn.init.zeros_(c.bias)
+    return c
+
+
+class MirrorBlock(nn.Module):
+    """Round 8, arm M: each position attends over a win x win window around its left-right mirror
+    position (the stored slices have the left-right axis first, dim -2). The block adds a
+    zero-initialised 1x1 convolution of [own value minus matched mirror value, matched mirror value],
+    so a fresh block leaves the features unchanged."""
+
+    def __init__(self, ch, win=5):
+        super().__init__()
+        d = min(ch, 64)
+        self.q, self.k, self.v = (nn.Conv2d(ch, d, 1) for _ in range(3))
+        self.out = zero_conv(2 * d, ch)
+        self.win, self.d = win, d
+        self.off = False  # test-time ablation: skip the block
+        self.last_attn = None
+
+    def forward(self, f):
+        if self.off:
+            return f
+        B, _, H, W = f.shape
+        fm = f.flip(-2)
+        q, own = self.q(f), self.v(f)
+        unf = lambda t: F.unfold(t, self.win, padding=self.win // 2).view(B, self.d, self.win ** 2, H, W)
+        k, v = unf(self.k(fm)), unf(self.v(fm))
+        a = torch.softmax((q[:, :, None] * k).sum(1) / math.sqrt(self.d), 1)  # (B, win^2, H, W)
+        self.last_attn = a.detach()
+        m = (a[:, None] * v).sum(2)
+        return f + self.out(torch.cat([own - m, m], 1))
+
+
+class SliceAttention(nn.Module):
+    """Round 8, arm Z: each pixel of the centre slice attends over the same pixel in the centre slice
+    and its two neighbours; the result is added through a zero-initialised 1x1 convolution."""
+
+    def __init__(self, ch):
+        super().__init__()
+        d = min(ch, 64)
+        self.q, self.k, self.v = (nn.Conv2d(ch, d, 1) for _ in range(3))
+        self.out = zero_conv(d, ch)
+        self.d = d
+        self.last_attn = None
+
+    def forward(self, fs):
+        """fs: (B, 3, C, H, W), slice order below, centre, above; returns the centre's new features."""
+        B, S, C, H, W = fs.shape
+        flat = fs.reshape(B * S, C, H, W)
+        k, v = (m(flat).view(B, S, self.d, H, W) for m in (self.k, self.v))
+        centre = fs[:, 1]
+        q = self.q(centre)
+        a = torch.softmax((q[:, None] * k).sum(2) / math.sqrt(self.d), 1)  # (B, 3, H, W)
+        self.last_attn = a.detach()
+        return centre + self.out((a[:, :, None] * v).sum(1))
 
 
 def conv_block(cin, cout):
@@ -112,8 +173,12 @@ class DecoderBlock(nn.Module):
 
 class SegNet(nn.Module):
     def __init__(self, encoder="vgg16", attention=False, pretrained=True, dec_ch=(256, 128, 64, 32), prior=0.02,
-                 in_scale=1, in_ch=3):
+                 in_scale=1, in_ch=3, mirror=False, slice_attn=False):
         super().__init__()
+        assert not (slice_attn and in_ch != 9), "slice attention takes three stacked slices (9 channels)"
+        self.slice_attn = slice_attn
+        if slice_attn:
+            in_ch = 3  # the shared encoder sees one slice at a time
         self.in_scale = in_scale  # upsample the input this much inside the net; output keeps input size
         if encoder.startswith("vgg"):
             self.encoder = VGGEncoder(encoder, pretrained, in_ch)
@@ -123,6 +188,9 @@ class SegNet(nn.Module):
         else:
             raise ValueError(encoder)
         ch = self.encoder.channels
+        # mirror blocks at strides 4, 8 and 16 (encoder levels 2 to 4, 0-based); slice attention at every level
+        self.mirror = nn.ModuleDict({str(i): MirrorBlock(ch[i]) for i in (2, 3, 4)}) if mirror else None
+        self.sattn = nn.ModuleList([SliceAttention(c) for c in ch]) if slice_attn else None
         self.blocks = nn.ModuleList()
         prev = ch[-1]
         for skip_ch, out_ch in zip(reversed(ch[:-1]), dec_ch):
@@ -139,7 +207,14 @@ class SegNet(nn.Module):
         size = x.shape[-2:]
         if self.in_scale != 1:
             x = F.interpolate(x, scale_factor=self.in_scale, mode="bilinear", align_corners=False)
-        feats = self.encoder(x)
+        if self.slice_attn:
+            B = x.shape[0]
+            feats = self.encoder(x.reshape(B * 3, 3, *x.shape[-2:]))
+            feats = [sa(f.reshape(B, 3, *f.shape[1:])) for sa, f in zip(self.sattn, feats)]
+        else:
+            feats = self.encoder(x)
+        if self.mirror is not None:
+            feats = [self.mirror[str(i)](f) if str(i) in self.mirror else f for i, f in enumerate(feats)]
         y = feats[-1]
         for blk, skip in zip(self.blocks, reversed(feats[:-1])):
             y = blk(y, skip)
@@ -148,3 +223,14 @@ class SegNet(nn.Module):
     def attention_maps(self):
         """Gate coefficients from the last forward pass, finest first."""
         return [b.gate.last_alpha for b in reversed(self.blocks) if b.gate is not None]
+
+    def gate_alphas(self):
+        """Gate coefficients with their graph (training only), finest first."""
+        return [b.gate.alpha for b in reversed(self.blocks) if b.gate is not None]
+
+
+def from_config(cfg, pretrained=False):
+    """Build the network a run's config.json describes (older configs lack the round 8 keys)."""
+    ctx = cfg.get("context", 0)
+    return SegNet(cfg["encoder"], cfg["attention"], pretrained=pretrained, in_scale=cfg.get("in_scale", 1),
+                  in_ch=3 + 6 * ctx, mirror=cfg.get("mirror", False), slice_attn=cfg.get("slice_attn", False))
