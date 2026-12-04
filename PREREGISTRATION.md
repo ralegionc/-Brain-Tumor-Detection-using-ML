@@ -405,3 +405,98 @@ recipient, for both banks. With this, all 48 plants on the first 6 patients were
 banks. The native bank therefore leans towards the donors that fit (median 41 mL on those 6
 patients, against 94 mL for all donors); its volume spread is reported with the results. The
 banks are built inside the Kaggle notebook, not uploaded.
+
+## Round 8, written 2026-12-04, before any round 8 code was run
+
+Rounds 1 to 5 found that attention gates never change Dice beyond seed noise once training is
+long enough. Three reasons stood out: the gates repeat a job the U-Net already does (finding
+the tumour), the trained gates are open on much of the brain (H8a failed: they act as a
+spotlight, not an edge filter), and a 2D slice gives them no context from above or below. The
+one place they helped was a dataset shift (H9a: 10.4 mL fewer far false alarms on skull-on LGG
+scans). Round 8 tests four ways to give attention a job the network cannot already do, each
+judged where there is room to improve: small tumours, planted tumours and a new dataset, not
+only the overall score, which sits near 0.90.
+
+**Arms.** All VGG-16, Dice + BCE, 24,500 steps, warm-up 300, seeds 0, 1 and 2, on Kaggle T4s,
+the round 4 recipe. Existing arms are reused, not retrained:
+- **P**, plain U-Net (round 4). **G**, attention gates (round 4). **C**, plain 2.5D with the
+  slices 1 mm above and below as extra input channels (round 5, H18).
+- **M, mirror attention (new).** A healthy brain is close to left-right symmetric and a tumour
+  breaks that. In the stored slices the left-right axis is the image's first axis, and the
+  brain midline sits within half a pixel of the image centre (checked on 400 test slices before
+  writing this; the flipped brain mask overlaps the original with IoU 0.90). After the encoder,
+  the features at strides 4, 8 and 16 each pass through a mirror block: queries from the
+  feature map, keys and values from the same map flipped left-right, attention over a 5 x 5
+  window around the mirrored position (to absorb small head tilts), inner width
+  min(channels, 64). The block adds a 1 x 1 convolution of [own feature minus matched mirror
+  feature, matched mirror feature] to the feature, with that convolution initialised to zero,
+  so training starts from the plain U-Net.
+- **Z, slice attention (new).** Round 5's 2.5D used neighbours 1 mm away, which are close to
+  copies of the centre slice. Z takes the slices 4 mm above and below (the centre slice stands
+  in for one that is missing), runs the shared encoder on all three, and at every encoder level
+  lets each pixel of the centre slice attend over the three slices at that pixel (query from
+  the centre, keys and values from all three, inner width min(channels, 64)). The result is
+  added through a zero-initialised 1 x 1 convolution, as in M.
+- **S, supervised gates (new).** Gated U-Net as in G, plus an extra loss that teaches each gate
+  where the tumour is: binary cross-entropy between each of the four gate maps and the tumour
+  mask dilated by 2 pixels (3.5 mm) and max-pooled to that gate's resolution, averaged over the
+  four gates, weight 0.25. Tumour-free slices get an all-zero target.
+
+**Test sets.** (1) The 117 MSD test patients. (2) The round 6 planting grid (validation donors,
+test recipients, same seeds, so the same plants), rerun for M, Z and S. (3) **BraTS-SSA**, new:
+the 60 labelled training cases of the BraTS 2023 Sub-Saharan Africa challenge (Adewole et al.
+2023; Kaggle copy aiocta/brats2023-ssa-training-dataset), scanned on different, often
+lower-field, machines in a different population. It is skull-stripped and on the same 1 mm
+atlas grid as MSD, so unlike LGG it tests a scanner and population shift without the scalp.
+It goes through the MSD pipeline unchanged (FLAIR, T1gd, T2w; z-score inside the brain; crop
+to 224; area resampling to 128; slices with under 5% brain dropped; whole tumour = any label).
+The in-plane orientation is picked, before any model sees these scans, as the one of the 8
+flips and rotations whose mean brain mask best overlaps the MSD test set's mean brain mask.
+No model is trained or tuned on BraTS-SSA.
+
+**Statistics.** Per patient, metrics are averaged over the three seeds; paired bootstrap CIs
+over patients, 95% unless stated. "Small" is the smallest quarter of MSD test tumours by true
+volume (at most 47.3 mL, 30 patients), as in round 7. Distant false alarms are predicted
+tumour more than 5 mm from any true tumour, as in round 1. Planted results use the seed-mean
+Dice per plant over 5 and 10 mL plants from both donor groups.
+
+H23, mirror attention:
+- H23a: M minus P Dice on the small quarter is at least +0.01, CI above 0.
+- H23b, no harm: M minus P overall Dice has a 90% CI lower bound above -0.005.
+- H23c: on 5 and 10 mL planted tumours, M minus P mean Dice is at least +0.05.
+- H23d: on BraTS-SSA, M minus P Dice is at least +0.01, CI above 0 (symmetry does not depend on
+  the scanner, so it should travel).
+
+H24, slice attention:
+- H24a: Z minus P Dice on the small quarter is at least +0.01, CI above 0.
+- H24b, no harm: Z minus P overall Dice has a 90% CI lower bound above -0.005.
+- H24c: Z minus C overall Dice has a CI above 0 (wider neighbours with attention beat 1 mm
+  neighbours stacked as channels).
+
+H25, supervised gates:
+- H25a, manipulation check: in every S seed, the finest gate averages at least 0.7 inside the
+  tumour and at most 0.1 more than 15 mm from it (the round 3 gate probe, MSD test). If this
+  fails, the supervision did not take and H25b to H25d say nothing about supervised gates.
+- H25b: S minus P distant false alarms on MSD test have a CI below 0.
+- H25c: S minus P Dice on the small quarter is at least +0.01, CI above 0.
+- H25d: S minus G overall Dice has a CI above 0 (supervision makes gates matter).
+
+H26, attention under a dataset shift (BraTS-SSA):
+- H26a, replication of H9a: G minus P distant false alarms have a CI below 0, and each seed pair
+  is lower.
+- H26b: G minus P Dice is at least +0.01, CI above 0.
+- H26c: S minus P distant false alarms have a CI below 0.
+
+Descriptive, no verdicts: HD95 for every arm on every test set (the earlier rounds computed it
+but rounds 6 and 7 did not report it); every arm on every test set; each seed separately;
+planted Dice by size; for M, Dice with the mirror blocks switched off at test time; for Z, the
+mean attention weight on each neighbour; the gate profile of G at full budget for comparison
+with S.
+
+This round makes 14 tests with no correction for multiplicity, so about one could pass by
+chance even if nothing works; a single passing test should be read with that in mind.
+
+My expectation, written down so it can be wrong: H23b and H24b hold (both blocks start at zero
+and can be ignored), H25a holds by construction, and H24c fails (round 5 found almost nothing in
+context). H23a and H23d are the ones I am least sure of and most interested in. H26a may fail:
+the LGG effect may have been about the scalp, which BraTS-SSA does not have.
