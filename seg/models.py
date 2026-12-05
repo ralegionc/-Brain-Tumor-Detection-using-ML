@@ -131,10 +131,14 @@ class SliceAttention(nn.Module):
     """Round 8, arm Z: each pixel of the centre slice attends over the same pixel in the centre slice
     and its two neighbours; the result is added through a zero-initialised 1x1 convolution."""
 
-    def __init__(self, ch):
+    def __init__(self, ch, fixed=False):
+        """fixed: round 9 arm A, every slice weighted one third (no queries or keys)."""
         super().__init__()
         d = min(ch, 64)
-        self.q, self.k, self.v = (nn.Conv2d(ch, d, 1) for _ in range(3))
+        self.fixed = fixed
+        if not fixed:
+            self.q, self.k = nn.Conv2d(ch, d, 1), nn.Conv2d(ch, d, 1)
+        self.v = nn.Conv2d(ch, d, 1)
         self.out = zero_conv(d, ch)
         self.d = d
         self.last_attn = None
@@ -143,10 +147,14 @@ class SliceAttention(nn.Module):
         """fs: (B, 3, C, H, W), slice order below, centre, above; returns the centre's new features."""
         B, S, C, H, W = fs.shape
         flat = fs.reshape(B * S, C, H, W)
-        k, v = (m(flat).view(B, S, self.d, H, W) for m in (self.k, self.v))
+        v = self.v(flat).view(B, S, self.d, H, W)
         centre = fs[:, 1]
-        q = self.q(centre)
-        a = torch.softmax((q[:, None] * k).sum(2) / math.sqrt(self.d), 1)  # (B, 3, H, W)
+        if self.fixed:
+            a = torch.full((B, S, H, W), 1 / S, device=fs.device, dtype=v.dtype)
+        else:
+            k = self.k(flat).view(B, S, self.d, H, W)
+            q = self.q(centre)
+            a = torch.softmax((q[:, None] * k).sum(2) / math.sqrt(self.d), 1)  # (B, 3, H, W)
         self.last_attn = a.detach()
         return centre + self.out((a[:, :, None] * v).sum(1))
 
@@ -173,7 +181,7 @@ class DecoderBlock(nn.Module):
 
 class SegNet(nn.Module):
     def __init__(self, encoder="vgg16", attention=False, pretrained=True, dec_ch=(256, 128, 64, 32), prior=0.02,
-                 in_scale=1, in_ch=3, mirror=False, slice_attn=False):
+                 in_scale=1, in_ch=3, mirror=False, slice_attn=False, slice_avg=False, out_ch=1):
         super().__init__()
         assert not (slice_attn and in_ch != 9), "slice attention takes three stacked slices (9 channels)"
         self.slice_attn = slice_attn
@@ -190,13 +198,13 @@ class SegNet(nn.Module):
         ch = self.encoder.channels
         # mirror blocks at strides 4, 8 and 16 (encoder levels 2 to 4, 0-based); slice attention at every level
         self.mirror = nn.ModuleDict({str(i): MirrorBlock(ch[i]) for i in (2, 3, 4)}) if mirror else None
-        self.sattn = nn.ModuleList([SliceAttention(c) for c in ch]) if slice_attn else None
+        self.sattn = nn.ModuleList([SliceAttention(c, slice_avg) for c in ch]) if slice_attn else None
         self.blocks = nn.ModuleList()
         prev = ch[-1]
-        for skip_ch, out_ch in zip(reversed(ch[:-1]), dec_ch):
-            self.blocks.append(DecoderBlock(prev, skip_ch, out_ch, attention))
-            prev = out_ch
-        self.head = nn.Conv2d(prev, 1, 1)
+        for skip_ch, dch in zip(reversed(ch[:-1]), dec_ch):
+            self.blocks.append(DecoderBlock(prev, skip_ch, dch, attention))
+            prev = dch
+        self.head = nn.Conv2d(prev, out_ch, 1)  # round 9: 3 outputs = whole tumour, core, enhancing
         # start at the tumour prior (~2% of pixels) instead of p = 0.5; with a zero bias,
         # background that the decoder maps to near-zero features is stuck near p = 0.3
         # for hundreds of steps (Lin et al. 2017, focal loss prior init)
@@ -233,4 +241,5 @@ def from_config(cfg, pretrained=False):
     """Build the network a run's config.json describes (older configs lack the round 8 keys)."""
     ctx = cfg.get("context", 0)
     return SegNet(cfg["encoder"], cfg["attention"], pretrained=pretrained, in_scale=cfg.get("in_scale", 1),
-                  in_ch=3 + 6 * ctx, mirror=cfg.get("mirror", False), slice_attn=cfg.get("slice_attn", False))
+                  in_ch=3 + 6 * ctx, mirror=cfg.get("mirror", False), slice_attn=cfg.get("slice_attn", False),
+                  slice_avg=cfg.get("slice_avg", False), out_ch=3 if cfg.get("target") == "reg" else 1)

@@ -10,7 +10,9 @@ from . import ROOT
 
 DATA = ROOT / "data" / "slices"
 # msd3: MSD with the LGG channel order (T1w, FLAIR, T1gd); needs scripts/prepare_t1.py
-DATASETS = {"msd": DATA, "lgg": ROOT / "data" / "lgg_slices", "msd3": DATA, "ssa": ROOT / "data" / "ssa_slices"}
+DATASETS = {"msd": DATA, "lgg": ROOT / "data" / "lgg_slices", "msd3": DATA, "ssa": ROOT / "data" / "ssa_slices",
+            "africa": ROOT / "data" / "africa_slices"}
+REGIONS = ["wt", "tc", "et"]  # round 9 three-region target: whole tumour, tumour core, enhancing tumour
 CHANNELS = {"msd3": "t1"}
 
 
@@ -23,14 +25,19 @@ def train_patients(cases, frac):
 
 class Slices:
     def __init__(self, split, root=DATA, target="wt", channels=None, context=0, gap=1):
-        """target: wt = whole tumour ({split}_y.bin), et = enhancing tumour ({split}_et.bin).
+        """target: wt = whole tumour ({split}_y.bin), et = enhancing tumour ({split}_et.bin), tc = tumour core,
+        reg = all three as channels (whole tumour, core, enhancing).
         channels="t1": inputs become T1w, FLAIR, T1gd ({split}_t1.bin plus stored channels 0 and 1).
         context=1: 2.5D, the slices above and below are added as channels (9 in all); at the ends of
         a volume the missing neighbour is the centre slice. gap: neighbours are this many slices (mm) away."""
         meta = json.load(open(root / "meta.json"))
         n, s = meta["counts"][split], meta["size"]
         self.x = np.memmap(root / f"{split}_x.bin", dtype=np.float16, mode="r", shape=(n, 3, s, s))
-        self.y = np.memmap(root / (f"{split}_y.bin" if target == "wt" else f"{split}_{target}.bin"), dtype=np.uint8, mode="r", shape=(n, s, s))
+        ymap = lambda t: np.memmap(root / (f"{split}_y.bin" if t == "wt" else f"{split}_{t}.bin"), dtype=np.uint8,
+                                   mode="r", shape=(n, s, s))
+        # target reg: y holds (n, 3, s, s), one channel per region in REGIONS
+        self.ys = [ymap(t) for t in REGIONS] if target == "reg" else None
+        self.y = ymap("wt") if target == "reg" else ymap(target)
         self.t1 = (np.memmap(root / f"{split}_t1.bin", dtype=np.float16, mode="r", shape=(n, s, s))
                    if channels == "t1" else None)
         self.index = pd.read_csv(root / f"{split}_index.csv")
@@ -56,7 +63,10 @@ class Slices:
         if self.context:  # neighbour rows are non-decreasing when idx is sorted, so reads stay sequential
             nb = lambda r: torch.from_numpy(self.x[r].astype(np.float32))
             x = torch.cat([nb(self.prev[idx]), x, nb(self.next[idx])], 1)
-        y = torch.from_numpy(self.y[idx].astype(np.float32))[:, None]
+        if self.ys is not None:
+            y = torch.from_numpy(np.stack([m[idx] for m in self.ys], 1).astype(np.float32))
+        else:
+            y = torch.from_numpy(self.y[idx].astype(np.float32))[:, None]
         if rng is not None:
             flip = torch.from_numpy(rng.random(len(idx)) < 0.5)
             x[flip] = x[flip].flip(-2)

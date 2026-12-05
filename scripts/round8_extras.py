@@ -3,6 +3,8 @@
     python scripts/round8_extras.py ssa  <run> [<run> ...]   # BraTS-SSA test set -> runs/<run>/ssa_metrics.csv
     python scripts/round8_extras.py mirror_off <run> ...     # arm M with the mirror blocks switched off, MSD test
     python scripts/round8_extras.py slice_weights <run> ...  # arm Z: mean attention on each slice, MSD test
+    python scripts/round8_extras.py africa <run> ...         # round 9: fresh BraTS-Africa -> africa_metrics.csv
+Three-region models (round 9) are scored on their whole-tumour output on the external sets.
 Finished outputs are skipped.
 """
 import json
@@ -56,7 +58,7 @@ def main():
     job, runs = sys.argv[1], sys.argv[2:]
     for run in runs:
         d = ROOT / "runs" / run
-        target = {"ssa": "ssa_metrics.csv", "mirror_off": "ablate_mirror_metrics.csv",
+        target = {"ssa": "ssa_metrics.csv", "africa": "africa_metrics.csv", "mirror_off": "ablate_mirror_metrics.csv",
                   "slice_weights": "slice_weights.csv"}[job]
         if (d / target).exists():
             continue
@@ -65,8 +67,8 @@ def main():
             continue
         d, cfg, model = load(run)
         ctx, gap = cfg.get("context", 0), cfg.get("context_gap", 1)
-        if job == "ssa":
-            df = evaluate(model, d, data="ssa", context=ctx, gap=gap, tag="ssa", keep_maps=0)
+        if job in ("ssa", "africa"):
+            df = evaluate(model, d, data=job, context=ctx, gap=gap, tag=job, keep_maps=0)
         elif job == "mirror_off":
             for blk in model.mirror.values():
                 blk.off = True
