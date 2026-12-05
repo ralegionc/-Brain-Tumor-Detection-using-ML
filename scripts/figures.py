@@ -556,11 +556,61 @@ def round7():
     plt.close(fig)
 
 
+def round8():
+    """New kinds of attention: supervised gates focus, nothing moves Dice much."""
+    import importlib
+    a8 = importlib.import_module("analyze_round8")
+    from scripts.analyze import boot_ci
+    msd, _ = a8.per_patient("test_metrics.csv")
+    ssa, _ = a8.per_patient("ssa_metrics.csv")
+    prof = pd.read_csv(ROOT / "results" / "round8" / "gate_profile.csv")
+    fig, ax = plt.subplots(1, 3, figsize=(15, 4.6), gridspec_kw={"width_ratios": [1.1, 1, 1]})
+    a = ax[0]
+    x = np.arange(4)
+    for arm, c, lab in [("G", MUTED, "gates (round 4)"), ("S", GATED, "supervised gates")]:
+        for s in range(3):
+            m = a8.gate_means(prof, a8.ARMS[arm].format(s))
+            a.plot(x, m, "o-", color=c, lw=2, ms=6, mec=BG, label=lab if s == 0 else None)
+    a.set_xticks(x, ["inside\ntumour", "0 to 5 mm\noutside", "5 to 15 mm", "beyond\n15 mm"], fontsize=8.5)
+    a.set_ylim(-0.03, 1.03)
+    a.set_ylabel("Finest gate value (0 shut, 1 open)")
+    a.grid(color=GRID, lw=0.5, axis="y")
+    a.legend(frameon=False, fontsize=8, labelcolor=INK, loc="upper right")
+    a.set_title("Supervised gates open on the tumour and shut elsewhere", color=INK, fontsize=10, loc="left")
+    names = [("M", "mirror attention"), ("Z", "slice attention"), ("S", "supervised gates"),
+             ("G", "gates"), ("C", "2.5D, no attention")]
+    for k, (a, col, title, scale) in enumerate([
+            (ax[1], "dice", "Dice change against the plain model", 1),
+            (ax[2], "fp_distant_ml", "Distant false alarms against the plain model (mL)", 1)]):
+        for j, (data, c, lab) in enumerate([(msd, PLAIN, "MSD test, 117 patients"),
+                                            (ssa, GATED, "BraTS-SSA, 60 patients")]):
+            for i, (arm, nm) in enumerate(names):
+                d = (data[arm][col] - data["P"][col]).values * scale
+                m, lo, hi = boot_ci(d)
+                y = i + (j - 0.5) * 0.3
+                a.errorbar(m, y, xerr=[[m - lo], [hi - m]], fmt="o", color=c, ms=6, capsize=3, mec=BG,
+                           label=lab if i == 0 else None)
+        a.axvline(0, color=MUTED, lw=1)
+        a.set_yticks(range(len(names)), [nm for _, nm in names])
+        a.invert_yaxis()
+        a.grid(color=GRID, lw=0.5, axis="x")
+        a.set_title(title, color=INK, fontsize=10, loc="left")
+        a.set_xlabel("difference, 95% CI (left of 0 is fewer)" if col != "dice" else "difference, 95% CI")
+        if k == 0:
+            a.legend(frameon=False, fontsize=8, labelcolor=INK, loc="upper right")
+    fig.suptitle("Round 8: attention that is told where to look, or given a mirror or neighbours",
+                 x=0.01, ha="left", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(FIG / "round8.png", dpi=130)
+    plt.close(fig)
+
+
 def main():
     FIG.mkdir(exist_ok=True)
     round5()
     round6()
     round7()
+    round8()
     S = pd.read_csv(ROOT / "results" / "summary.csv")
     curves(set(S.run))
     threshold_curve()

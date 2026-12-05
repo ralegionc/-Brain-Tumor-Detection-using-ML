@@ -27,6 +27,11 @@ What I found, in short:
 - **The model can warn when it might be wrong.** I trained it three times from different random
   starts. Where the three copies disagree, it is often wrong, and flagging the 10% most-disputed
   patients catches more than half of the worst results.
+- **Attention that is told where to look does look there.** Given a training signal, the gates
+  open on the tumour and shut elsewhere, and false alarms far from the tumour drop, including on
+  scans from hospitals in Sub-Saharan Africa the model never saw. The overall score still did not
+  move. Letting the model compare the two halves of the brain, or look at the slices above and
+  below, also changed the score by less than 0.01.
 - **Its size estimates come with an honest range**, one that holds the true size for about 9
   patients in 10. That promise broke on scans from a different dataset, which is a
   reminder to check a model on new data before trusting it.
@@ -623,6 +628,72 @@ hours including both banks and three planting grids). The round 4 models are the
    before the run was that the planted gain would be real and the real-tumour gain uncertain;
    the second half was right, the first half was mostly the recipe being learned.
 
+## Round 8: better kinds of attention
+
+Round 8 was written down in [PREREGISTRATION.md](PREREGISTRATION.md) on 2026-12-04, with an
+addendum before the full run. Rounds 1 to 7 found that standard attention gates do not help.
+Round 8 asked whether attention built around what a radiologist actually uses would do better.
+Three new versions of the round 4 VGG-16 model were trained, three seeds each, at the round 4
+budget on Kaggle's two T4 GPUs (8.7 hours):
+
+- **Mirror attention (M).** A healthy brain is close to left-right symmetric and a tumour breaks
+  that. At three depths of the encoder, each position looks at a small window around its mirror
+  position on the other side and is told the difference.
+- **Slice attention (Z).** The model sees the slices 4 mm above and below too, and each pixel
+  chooses how much to take from each of the three slices.
+- **Supervised gates (S).** The round 4 attention gates, plus a training signal that tells each
+  gate to open on the tumour (padded by 2 pixels) and shut elsewhere.
+
+Every model was also tested on a second, unseen dataset: the 60 labelled cases of BraTS 2023
+Sub-Saharan Africa (BraTS-SSA; Adewole et al. 2023), scanned on older machines with lower
+quality images. They went through the same preparation as the training data; the in-plane
+orientation was chosen by how well the average brain outline matched (overlap 0.93 for the
+chosen orientation, 0.91 for its mirror image, at most 0.59 for the rest) before any model saw them.
+
+![Round 8](figures/round8.png)
+
+| | Pre-registered claim | Verdict |
+|---|---|---|
+| H23a | Mirror: the smallest quarter of test tumours gains at least 0.01 Dice | **Not supported**: +0.001 [-0.003, +0.005] |
+| H23b | Mirror: no harm overall (90% CI above -0.005) | **Supported**: -0.001 [-0.002, +0.000] |
+| H23c | Mirror: planted 5 and 10 mL tumours gain at least 0.05 | **Not supported**: +0.049 |
+| H23d | Mirror: BraTS-SSA Dice gains at least 0.01 | **Not supported**: +0.003 [-0.002, +0.009] |
+| H24a | Slice attention: the smallest quarter gains at least 0.01 | **Not supported**: +0.005 [-0.003, +0.013] |
+| H24b | Slice attention: no harm overall | **Supported**: +0.003 [+0.001, +0.005] |
+| H24c | Slice attention beats plain 2.5D (round 5) overall | **Not supported**: +0.001 [-0.003, +0.004] |
+| H25a | Supervised gates open inside the tumour (at least 0.7) and shut beyond 15 mm (at most 0.1), every seed | **Supported**: 0.96 to 0.97 inside, 0.004 beyond |
+| H25b | Supervised gates cut distant false alarms | **Supported**: -0.08 [-0.15, -0.03] mL |
+| H25c | Supervised gates: the smallest quarter gains at least 0.01 | **Not supported**: +0.003 [-0.001, +0.008] |
+| H25d | Supervised gates beat plain gates overall | **Not supported**: +0.002 [-0.000, +0.003] |
+| H26a | BraTS-SSA: plain gates cut distant false alarms, every seed | **Supported**: -0.44 [-0.85, -0.11] mL, all 3 seeds |
+| H26b | BraTS-SSA: plain gates gain at least 0.01 Dice | **Not supported**: +0.002 [-0.002, +0.006] |
+| H26c | BraTS-SSA: supervised gates cut distant false alarms | **Supported**: -0.59 [-1.15, -0.12] mL |
+
+Five of fourteen held. They are not corrected for running fourteen tests.
+
+1. **Supervised gates do what attention gates were meant to do.** The round 4 gates were
+   erratic: one seed opened on the tumour, two mostly opened on its edge. With a training
+   signal, all three seeds open on the tumour (0.96) and shut far from it (0.004). Distant false
+   alarms fell on both datasets. Dice did not move, and on small planted tumours they were the
+   worst version (0.36 at 5 mL against 0.40 plain), probably because a gate that is taught to
+   stay shut away from known tumour is slower to open on a faint new one.
+2. **The model relies on the mirror but gains nothing from it.** Switching the mirror blocks off
+   at test time drops Dice from 0.903 to 0.813, so the model came to depend on them. It still
+   scores the same as the plain model, so the mirror replaced cues the model would have used
+   anyway. On planted 5 and 10 mL tumours it gained +0.049, missing the bar by 0.001.
+3. **Slice attention is the best version, and the attention is not why.** It is the top scorer
+   on every summary: Dice 0.907 on the main test set, HD95 0.6 mm better than plain, and on
+   BraTS-SSA 0.882 against 0.865 (+0.017 [+0.009, +0.029], the largest change in this round).
+   But it spreads its attention almost evenly over the three slices (0.29 to 0.36 each), and it is
+   no better than round 5's plain 2.5D model on the main test set. The BraTS-SSA gain was not
+   a pre-registered test and is tested again in round 9.
+4. **Distance errors.** HD95 (the near-worst boundary error) fell for every new version on the
+   main test set (-0.4 to -0.6 mm), clearly only for slice attention (-0.63 [-1.42, -0.03] mm).
+   Median HD95 is 2.7 to 3.1 mm on the main test set and 4.0 to 5.2 mm on BraTS-SSA.
+5. **The second dataset is harder, but not by much.** Every model loses 0.03 to 0.04 Dice on
+   BraTS-SSA and makes five times as many distant false alarms (3.6 to 4.2 mL per patient),
+   which is where both kinds of gates help.
+
 The environment that ran rounds 1 to 3 is pinned in
 [requirements-lock.txt](requirements-lock.txt) (Python 3.13.7, CPU PyTorch 2.14.0).
 
@@ -814,6 +885,7 @@ Model weights are not committed (125 MB each); rerun the queue to regenerate the
 | 25 Nov 2026 | Round 5: training budget, less data, calibration, failure flagging, cheap gains |
 | 25 to 26 Nov 2026 | Round 6: conformal volume ranges, planted tumours, demo page |
 | 27 Nov 2026 | Round 7: training on planted small tumours |
+| 4 to 5 Dec 2026 | Round 8: mirror attention, slice attention, supervised gates, BraTS-SSA test set |
 
 Each round's hypotheses were written down before its runs; the dates are in
 [PREREGISTRATION.md](PREREGISTRATION.md).
@@ -829,6 +901,8 @@ project above is pixel-level segmentation and shares no code or data with it.
 
 - Antonelli et al. (2022). The Medical Segmentation Decathlon. *Nature Communications* 13, 4128.
   Data licence CC BY-SA 4.0.
+- Adewole et al. (2023). The Brain Tumor Segmentation (BraTS) Challenge 2023: Glioma Segmentation
+  in Sub-Saharan Africa Patient Population (BraTS-Africa). arXiv:2305.19369.
 - Menze et al. (2015). The Multimodal Brain Tumor Image Segmentation Benchmark (BRATS). *IEEE TMI* 34(10).
 - Oktay et al. (2018). Attention U-Net: Learning Where to Look for the Pancreas. MIDL.
 - Salehi, Erdogmus and Gholipour (2017). Tversky loss function for image segmentation using 3D
