@@ -511,3 +511,110 @@ every other choice 0.54 to 0.59; the models are trained with left-right flips, s
 does not matter). BraTS-SSA gives 60 patients and 7,590 slices. Timing from the smoke run puts
 arm Z at about 0.33 s a step, so the full run is close to the 11.5 hour limit; the jobs are
 queued so that, if time runs short, the planting grid for arm Z is the part that is dropped.
+
+## Round 9, written 2026-12-05 after round 8 results and before any round 9 code was run
+
+Round 8 left six loose ends. All the 2D versions sit between 0.903 and 0.907 Dice, with no
+outside reference to say whether that is good or a ceiling. Only the whole tumour has been
+tested at full budget, although attention may matter more on the small, scattered enhancing
+tumour. Slice attention spread its weight almost evenly over the three slices, so it may be
+plain averaging. Supervised gates shut almost completely away from the tumour (0.004) and did
+worst on small planted tumours. Round 8 made 14 tests without a multiplicity correction. And
+the best single result of round 8, slice attention on BraTS-SSA (+0.017 Dice), was not a
+pre-registered test and was found on data that has now been looked at.
+
+**New arms.** VGG-16, Dice + BCE, 24,500 steps, warm-up 300, seeds 0, 1 and 2, on Kaggle T4s,
+the round 4 recipe, unless stated. Round 4, 5 and 8 arms are reused, not retrained
+(P plain, G gates, C 2.5D with 1 mm neighbours, M mirror, Z slice attention, S supervised gates).
+- **A, averaged slices.** Exactly Z, except that the attention weights are fixed at one third
+  for each of the three slices (no queries or keys). The value projection and the zero-initialised
+  output convolution are kept, so A and Z differ only in whether the weights are learned.
+- **F, supervised gates with a floor.** Exactly S, except that the gate target is never below
+  0.2: target = max(dilated tumour mask, 0.2). The idea: a gate at 0.004 erases the fine skip
+  features that a faint new lesion needs; a gate held near 0.2 keeps them while still ranking
+  tumour above brain. (Round 8's write-up suggested scaling the 2 px padding with tumour size
+  instead; the gate profile points at the near-zero far-field value, not the padding, so that is
+  what is changed.)
+- **Three-region models RP, RG, RS.** Plain, gated and supervised-gate versions with three
+  outputs instead of one: whole tumour (any label), tumour core (labels 2 and 3: non-enhancing
+  and enhancing tumour) and enhancing tumour (label 3), the standard BraTS regions. Each output
+  has its own sigmoid; the loss is Dice + BCE per region, averaged over the three. In RS the
+  gates are supervised with the whole-tumour mask as in S. The region masks go through the same
+  crop, area resampling (each region separately, kept where at least half covered) and slice
+  selection as the whole-tumour mask, and are checked to rebuild the stored whole-tumour mask
+  exactly.
+- **N, nnU-Net reference.** nnU-Net v2 (Isensee et al. 2021), 3d_fullres configuration,
+  region-based training on the same three regions, the same three input channels (FLAIR, T1gd,
+  T2w), trained on the same training patients with the same validation patients as its
+  validation fold, one seed. The default 1,000 epochs do not fit in a Kaggle session; the
+  number of epochs is fixed in an addendum from smoke-run timing, before the full run, as the
+  most that fits in 10.5 hours, and the final checkpoint is used. Its predictions are made at
+  the original 1 mm resolution and then passed through the same crop, resampling and slice
+  selection as the 2D data, so it is scored on exactly the pixels the 2D models are scored on.
+  Its 1 mm 3D scores are reported too, descriptively. N's result says where 2D at 128 px stands,
+  not that nnU-Net would not do better with its full schedule.
+
+**Test sets.** (1) The 117 MSD test patients. (2) The round 6 planting grid (same plants), for F.
+(3) **Fresh BraTS-Africa**, new: the BraTS-Africa release (Kaggle copy
+yakunokamizen/brats-africa) has 95 glioma cases; 60 of them are the BraTS-SSA cases used in
+round 8. The other 35 have never been seen by any model or by me. They go through the round 8
+BraTS-SSA pipeline unchanged, with the orientation chosen the same way before any model sees
+them. The 51 non-glioma cases in that release are not used. (4) The round 8 BraTS-SSA 60, now
+descriptive only.
+
+**Statistics.** As round 8: per patient, metrics averaged over seeds; paired bootstrap CIs over
+patients (10,000 resamples), 95% unless stated. "Small" is the smallest quarter of MSD test
+tumours by whole-tumour volume (30 patients). For enhancing tumour, Dice is 1 when the truth and
+the prediction are both empty and 0 when only one is; "small enhancing" is the smallest quarter
+by enhancing volume among patients that have any. New this round: each test also gets a one-sided
+bootstrap p-value for its CI condition, and **the verdicts are Holm-corrected** over all tests
+below except the manipulation check H30a (family-wise error 0.05). A test is supported only if
+its threshold holds and its Holm-adjusted p is below 0.05. The uncorrected verdict is shown
+alongside. For the equivalence test H29a the p-value is the larger of the two one-sided p-values
+for the bounds at -0.005 and +0.005 (TOST), tested at 0.05 one-sided (the 90% CI).
+
+H27, a reference point:
+- H27a: N minus P whole-tumour Dice on the MSD test is at least +0.01, CI above 0.
+- H27b: N minus P whole-tumour Dice on the small quarter is at least +0.02, CI above 0.
+- H27c: N minus RP enhancing-tumour Dice is at least +0.03, CI above 0.
+
+H28, attention on the sub-regions (MSD test):
+- H28a: RG minus RP enhancing-tumour Dice is at least +0.01, CI above 0.
+- H28b: RS minus RP enhancing-tumour Dice is at least +0.01, CI above 0.
+- H28c: RS minus RP enhancing-tumour Dice on the small-enhancing quarter is at least +0.02, CI
+  above 0.
+- H28d, no harm: RP minus P whole-tumour Dice has a 90% CI lower bound above -0.005.
+
+H29, is slice attention just averaging?
+- H29a: Z minus A overall MSD Dice has a 90% CI inside [-0.005, +0.005] (supported means the
+  learned weights add nothing measurable).
+- H29b: on fresh BraTS-Africa, Z minus A Dice has a CI above 0 (learned weights help under a shift).
+
+H30, gates with a floor:
+- H30a, manipulation check: in every F seed, the finest gate averages at least 0.7 inside the
+  tumour and between 0.1 and 0.35 more than 15 mm from it. If this fails, H30b and H30c say
+  nothing about the floor.
+- H30b: on 5 and 10 mL planted tumours, F minus S mean Dice is at least +0.03, with a paired
+  bootstrap CI over plants above 0.
+- H30c: F minus P distant false alarms on the MSD test have a CI below 0.
+
+H31, round 8's shift results on fresh patients (fresh BraTS-Africa, 35 patients):
+- H31a: Z minus P Dice has a CI above 0.
+- H31b: Z minus C Dice has a CI above 0.
+- H31c: S minus P distant false alarms have a CI below 0 (repeats H26c).
+- H31d: G minus P distant false alarms have a CI below 0 (repeats H26a).
+
+That is 16 tests, 15 of them under the Holm correction.
+
+Descriptive, no verdicts: HD95 everywhere; tumour-core results; N at 1 mm in 3D; every arm on
+fresh BraTS-Africa and on the round 8 BraTS-SSA 60; A's planted grid if time allows; the round 8
+verdicts again with the Holm correction applied after the fact (labelled as such, and not
+changing round 8's pre-registered verdicts).
+
+My expectation, written down so it can be wrong: H27a and H27c hold (3D at full resolution
+should beat 2D at 128 px), H27b is uncertain. H28a to H28c fail (the gates have not helped
+anywhere else), H28d holds. H29a holds and H29b fails: I think the round 8 shift gain came from
+seeing neighbours at all. H30a holds by construction, H30b is the one I am least sure of, and H30c
+may fail because the floor gives back some of the false-alarm gain. H31: with 35 patients the
+CIs will be wide, so I expect H31a to fail even if the effect is real, and H31c and H31d to be
+uncertain. After Holm, I expect at most the H27 tests to survive.
