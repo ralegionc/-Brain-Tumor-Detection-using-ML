@@ -618,3 +618,37 @@ seeing neighbours at all. H30a holds by construction, H30b is the one I am least
 may fail because the floor gives back some of the false-alarm gain. H31: with 35 patients the
 CIs will be wide, so I expect H31a to fail even if the effect is real, and H31c and H31d to be
 uncertain. After Holm, I expect at most the H27 tests to survive.
+
+### Round 9 addendum, 2026-12-05, before the full round 9 runs
+
+**How the p-values are computed.** For a test whose condition is a 95% CI, the p-value is twice
+the one-sided bootstrap p-value (the share of resamples on the wrong side of the bound), capped
+at 1. That way, p below 0.05 means the same as the 95% CI excluding the bound. For the two 90% CI
+tests (H28d, and H29a by TOST) the p-value is the one-sided value, tested at 0.05. This is what
+scripts/analyze_round9.py does. The script was written and dry-run on round 8 data before any
+round 9 model was trained.
+
+**The 2D smoke run.** A 60-step smoke run on Kaggle checked the plumbing for all 15 new 2D runs,
+the tumour-core and enhancing masks, both extra test sets, F's gate profile, and both planting
+grids. All of them ran. The tumour-core and enhancing scores are written for the three-region
+runs.
+
+The fresh BraTS-Africa set has the expected 35 gliomas, 4,488 slices, and no patient shared with
+the round 8 BraTS-SSA 60. In that release the cases are also named BraTS-SSA-*, so the check is
+by case name and not by folder. The orientation check again picked the scans' own orientation:
+mean-mask overlap 0.907, against 0.900 for the left-right mirror and 0.51 to 0.56 for every other
+choice.
+
+The smoke models (60 steps) saw these scans, but their scores are not used and nothing was tuned
+on them.
+
+**The nnU-Net smoke run.** The first smoke run failed before training. nnU-Net records its
+trainer's constructor arguments by name, so a custom trainer cannot take *args. The epoch count
+is now set in initialize(), before the learning-rate schedule is built from it. Nothing about the
+model or data changed. A second smoke run will time one epoch.
+
+The epoch count for N is fixed before N's full run. It is the largest multiple of 50 that fits in
+the time left after conversion, preprocessing, and 1.6 hours for prediction and scoring, using the
+smoke run's epoch time plus 10%. It is recorded in a note below before that run starts. If that
+count is under 150, N is still run and reported, but the README says it is a short nnU-Net, not
+the 1,000-epoch default.

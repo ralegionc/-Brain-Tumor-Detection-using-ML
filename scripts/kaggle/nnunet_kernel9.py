@@ -39,10 +39,12 @@ class nnUNetTrainer_BTA(nnUNetTrainer):
     """Round 9: a fixed number of epochs, a checkpoint every 5 epochs, no fold validation at the end
     (the test set is scored separately)."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    # nnU-Net records its constructor's arguments by name, so __init__ is left alone; the epoch count
+    # is set before initialize() builds the learning-rate schedule from it
+    def initialize(self):
         self.num_epochs = int(os.environ["BTA_EPOCHS"])
         self.save_every = 5
+        super().initialize()
 
     def perform_actual_validation(self, save_probabilities=False):
         self.print_to_log_file("fold validation skipped")
