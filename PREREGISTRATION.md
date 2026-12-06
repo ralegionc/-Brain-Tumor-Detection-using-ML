@@ -652,3 +652,12 @@ the time left after conversion, preprocessing, and 1.6 hours for prediction and 
 smoke run's epoch time plus 10%. It is recorded in a note below before that run starts. If that
 count is under 150, N is still run and reported, but the README says it is a short nnU-Net, not
 the 1,000-epoch default.
+
+**Note, 2026-12-06, before N's full run.** The second nnU-Net smoke run trained 2 epochs at 225 s
+each (247.5 s with the 10% margin). The download took 9 minutes. Conversion and preprocessing of
+the 30 smoke cases took about 2 minutes, which scales to about 35 minutes for all cases, so I
+allow 1 hour before training. That leaves 11.5 - 1.0 - 1.6 = 8.9 hours, or 129 epochs. The
+largest multiple of 50 that fits is **100 epochs**. That is under 150, so N is reported as a
+short nnU-Net (100 epochs, not the 1,000-epoch default). Its result is a lower bound on what
+nnU-Net does on this data, not its best. The smoke run's scores (3 patients, 2 epochs) are not
+used.
