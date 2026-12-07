@@ -605,12 +605,61 @@ def round8():
     plt.close(fig)
 
 
+def round9():
+    """A 3D reference, three-region heads, averaged slices, a gate floor, fresh patients."""
+    import importlib
+    a9 = importlib.import_module("analyze_round9")
+    from scripts.analyze import boot_ci
+    R, ET = a9.per_patient("test_metrics.csv"), a9.per_patient("test_et_metrics.csv")
+    AF, SS = a9.per_patient("africa_metrics.csv"), a9.per_patient("ssa_metrics.csv")
+    small = R["P"].gt_ml <= a9.SMALL_ML
+    fig, ax = plt.subplots(1, 3, figsize=(15, 5.2))
+
+    def dots(a, rows, title, xlabel):
+        for i, (lab, series) in enumerate(rows):
+            for j, (d, c, slab) in enumerate(series):
+                if d is None:
+                    continue
+                m, lo, hi = boot_ci(np.asarray(d, float))
+                y = i + (j - (len(series) - 1) / 2) * 0.3
+                a.errorbar(m, y, xerr=[[m - lo], [hi - m]], fmt="o", color=c, ms=6, capsize=3, mec=BG,
+                           label=slab if i == 0 else None)
+        a.axvline(0, color=MUTED, lw=1)
+        a.set_yticks(range(len(rows)), [lab for lab, _ in rows])
+        a.invert_yaxis()
+        a.grid(color=GRID, lw=0.5, axis="x")
+        a.set_title(title, color=INK, fontsize=10, loc="left")
+        a.set_xlabel(xlabel)
+        if any(len(sr) > 1 for _, sr in rows):
+            a.legend(frameon=False, fontsize=8, labelcolor=INK, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2)
+
+    vs = lambda T, a, b="P", m=None: (T[a].dice - T[b].dice)[m] if m is not None else T[a].dice - T[b].dice
+    dots(ax[0], [(nm, [(vs(R, k), PLAIN, "all 117 test patients"), (vs(R, k, m=small), GATED, "smallest quarter (30)")])
+                 for k, nm in [("N", "nnU-Net 3D (100 epochs)"), ("Z", "slice attention"), ("A", "slices averaged"),
+                               ("F", "gates with a floor"), ("RP", "three-region plain")]],
+         "Whole-tumour Dice against the plain 2D model", "difference, 95% CI")
+    dots(ax[1], [(nm, [(ET[k].dice - ET["RP"].dice, GATED, None)])
+                 for k, nm in [("N", "nnU-Net 3D"), ("RG", "three-region gates"), ("RS", "three-region supervised gates")]],
+         "Enhancing tumour: Dice against 2D three-region", "difference, 95% CI")
+    dots(ax[2], [(nm, [(vs(SS, k), MUTED, "BraTS-SSA 60"), (vs(AF, k), PLAIN, "fresh BraTS-Africa 35")])
+                 for k, nm in [("Z", "slice attention"), ("A", "slices averaged"), ("C", "2.5D, no attention"),
+                               ("M", "mirror attention"), ("G", "gates"), ("S", "supervised gates"),
+                               ("F", "gates with a floor")]],
+         "Unseen African scans: Dice against plain", "difference, 95% CI")
+    fig.suptitle("Round 9: a 3D reference, sub-regions, and round 8 retested on fresh patients",
+                 x=0.01, ha="left", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(FIG / "round9.png", dpi=130)
+    plt.close(fig)
+
+
 def main():
     FIG.mkdir(exist_ok=True)
     round5()
     round6()
     round7()
     round8()
+    round9()
     S = pd.read_csv(ROOT / "results" / "summary.csv")
     curves(set(S.run))
     threshold_curve()

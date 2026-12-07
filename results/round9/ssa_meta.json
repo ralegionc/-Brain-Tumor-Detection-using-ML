@@ -1,0 +1,33 @@
+{
+ "size": 128,
+ "spacing_mm": [
+  1.75,
+  1.75,
+  1.0
+ ],
+ "channels": [
+  "FLAIR",
+  "T1gd",
+  "T2w"
+ ],
+ "counts": {
+  "test": 7590
+ },
+ "x_dtype": "float16",
+ "y_dtype": "uint8",
+ "source": "/kaggle/input/datasets/aiocta/brats2023-ssa-training-dataset/ASNR-MICCAI-BraTS2023-SSA-Challenge-TrainingData_V2",
+ "require": "",
+ "exclude": "",
+ "cases": 60,
+ "orientation": 0,
+ "orientation_scores": {
+  "0": 0.9252429557987701,
+  "1": 0.5771692775078126,
+  "2": 0.5419976486516512,
+  "3": 0.5777202882135173,
+  "4": 0.5431754027766762,
+  "5": 0.5905614212552882,
+  "6": 0.9121394902977404,
+  "7": 0.5650438515280745
+ }
+}

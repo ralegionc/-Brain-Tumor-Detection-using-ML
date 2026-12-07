@@ -1,0 +1,33 @@
+{
+ "size": 128,
+ "spacing_mm": [
+  1.75,
+  1.75,
+  1.0
+ ],
+ "channels": [
+  "FLAIR",
+  "T1gd",
+  "T2w"
+ ],
+ "counts": {
+  "test": 4488
+ },
+ "x_dtype": "float16",
+ "y_dtype": "uint8",
+ "source": "/kaggle/input/datasets/yakunokamizen/brats-africa/PKG - BraTS-Africa/BraTS-Africa",
+ "require": "95_Glioma",
+ "exclude": "scripts/kaggle/ssa60_cases.csv",
+ "cases": 35,
+ "orientation": 0,
+ "orientation_scores": {
+  "0": 0.9072449218236889,
+  "1": 0.5476472807545664,
+  "2": 0.5056528432780927,
+  "3": 0.5421299311068013,
+  "4": 0.506546803040224,
+  "5": 0.5568902219017104,
+  "6": 0.9003452990503981,
+  "7": 0.5333877105574982
+ }
+}
