@@ -661,3 +661,103 @@ largest multiple of 50 that fits is **100 epochs**. That is under 150, so N is r
 short nnU-Net (100 epochs, not the 1,000-epoch default). Its result is a lower bound on what
 nnU-Net does on this data, not its best. The smoke run's scores (3 patients, 2 epochs) are not
 used.
+
+## Round 10, written 2026-12-09 after round 9 results and before any round 10 code was run
+
+Round 9 found that nnU-Net, a standard 3D model trained for 100 epochs, beats every 2D model, on
+one run and on the main test set only. Round 10 asks four things:
+
+1. Does nnU-Net's lead hold on scans from other hospitals and other patient groups?
+2. Do attention gates help in 3D, where they were designed to work?
+3. Was the three-region model's unplanned gain on fresh African scans real, and if so, is it the
+   sub-region labels that cause it?
+4. Does nnU-Net's lead hold over three training runs instead of one?
+
+**Arms.**
+- P, RP and the other 2D arms of rounds 4 to 9 are reused as they are.
+- N: plain nnU-Net v2 3d_fullres, region-based, FLAIR, T1gd and T2w, 100 epochs, the round 9
+  setup unchanged. Round 9's run (N0) plus two new runs (N1, N2). nnU-Net has no seed option, so
+  the runs differ by their random initialisation and augmentation.
+- NG: the same nnU-Net with an additive attention gate (Oktay et al. 2018, the 3D form of the
+  round 1 gates) on each of the five skip connections. Each gate takes the decoder's coarser
+  input as its gating signal, and the gated skip goes into the concatenation. Three runs (NG0
+  to NG2), 100 epochs, with everything else as N.
+- RW: the 2D three-region model RP with the loss on the whole-tumour output only. The tumour-core
+  and enhancing outputs get no training signal. It has the same network and data as RP, so
+  RP minus RW is the effect of the sub-region labels themselves. (RP's loss averages the three
+  regions, but the optimiser is AdamW, which is close to scale-invariant, so no rescaling is
+  needed.) VGG-16, 24,500 steps, three seeds.
+
+**Test sets.**
+- (1) MSD test, 117 patients, unchanged.
+- (2) The 35 fresh BraTS-Africa gliomas of round 9.
+- (3) The round 8 BraTS-SSA 60, descriptive only, because it has been looked at.
+- (4) New: the BraTS 2023 pediatric training set (BraTS-PED, 99 children with gliomas, mostly
+  diffuse midline gliomas), taken from Kaggle dataset pramada/2023-brats-pediatric-full. No
+  model and no person on this project has looked at it. It goes through the round 8 pipeline
+  unchanged, with the orientation chosen by brain-mask overlap before any model sees it.
+
+Every set is scored for whole tumour (any label). Its sub-region labels follow other
+conventions and are not used.
+
+nnU-Net predicts each scan in 3D at 1 mm. Its prediction then goes through the same crop, area
+resampling, slice selection and orientation as that set's 2D data, and is scored on the same
+pixels. As a guard, the whole-tumour truth built the same way must equal the stored 2D truth
+row for row.
+
+**Statistics.** As in round 9. Per patient, metrics are averaged over the three seeds or runs.
+Paired bootstrap CIs over patients use 10,000 resamples and are 95%. "Small" is the smallest
+quarter of MSD test tumours (30 patients). Each test gets a bootstrap p-value: twice the
+one-sided value for 95% CI conditions. The verdicts are Holm-corrected over the 13 tests below
+(family-wise error 0.05). The uncorrected verdict is shown too.
+
+H32, nnU-Net under a shift (N = mean of N0 to N2):
+- H32a: on fresh BraTS-Africa, N minus P Dice has a CI above 0.
+- H32b: on BraTS-PED, N minus P Dice has a CI above 0.
+- H32c: N's lead grows under the shift. N minus P on fresh BraTS-Africa, minus N minus P on the
+  MSD test, has a CI above 0 (independent bootstrap of the two sets).
+
+H33, attention gates in 3D (NG minus N, MSD test unless stated):
+- H33a: Dice is at least +0.005 higher, CI above 0.
+- H33b: on the smallest quarter, Dice is at least +0.01 higher, CI above 0.
+- H33c: distant false alarms have a CI below 0.
+- H33d: enhancing-tumour Dice is at least +0.01 higher, CI above 0.
+- H33e: on fresh BraTS-Africa, distant false alarms have a CI below 0 (as the 2D gates did on
+  BraTS-SSA, H26a).
+
+H34, the three-region retest:
+- H34a: on BraTS-PED, RP minus P Dice has a CI above 0.
+- H34b: on BraTS-PED, RP minus RW Dice has a CI above 0 (the labels, not the network).
+- H34c: on fresh BraTS-Africa, RP minus RW Dice has a CI above 0.
+
+H35, round 9's nnU-Net tests again with three runs:
+- H35a: N minus P Dice on the MSD test is at least +0.01, CI above 0 (H27a).
+- H35b: N minus P Dice on the smallest quarter is at least +0.02, CI above 0 (H27b).
+
+Descriptive, no verdicts:
+- HD95 everywhere.
+- Every arm on all four test sets.
+- N0 alone on the shifted sets.
+- The run-to-run spread of N and NG.
+- The finest 3D gate's mean value inside the tumour, 0 to 5 mm outside it, and beyond 15 mm, as
+  in round 8.
+- RW's untrained sub-region outputs are not scored.
+
+**Compute.**
+- nnU-Net training runs two at a time, one per T4, in one Kaggle session.
+- Smoke run: a 2-epoch smoke run with two concurrent trainings measures the epoch time. If it is
+  above 300 s, or the session would run past 11.5 hours, each training gets its own session
+  instead. This changes only the scheduling, not the models.
+- Session order: (NG0, N1), (NG1, N2), then (NG2, plus N0's predictions on the shifted sets).
+- The 2D notebook (RW and every 2D arm on BraTS-PED) runs in its own session.
+- If Kaggle's GPU quota runs out, the remaining sessions wait for the next week. Nothing is
+  scored until every session has finished.
+
+My expectation, written down so it can be wrong:
+- H32a holds and H32b holds: 3D context should help most on unfamiliar scans. H32c fails: the
+  difference of two noisy differences needs a big effect.
+- H33a to H33e all fail. Nine rounds of 2D nulls make me think the gates add nothing in 3D
+  either, though H33c and H33e are the ones I am least sure of.
+- H34a is a coin flip. H34b and H34c fail: I think round 9's Africa gain was seed luck.
+- H35a and H35b hold.
+- After Holm, I expect H32a, H32b, H35a and H35b to survive.
