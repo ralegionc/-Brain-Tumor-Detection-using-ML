@@ -35,6 +35,7 @@ def run_name(a):
     post += "_mirror" if getattr(a, "mirror", False) else ""
     post += "_gsup" if getattr(a, "gate_sup", 0) else ""
     post += f"_floor{round(a.gate_floor * 100)}" if getattr(a, "gate_floor", 0) else ""
+    post += "_wtonly" if getattr(a, "wt_only", False) else ""
     post += f"_f{round(a.train_frac * 100)}" if a.train_frac < 1 else ""
     post += f"_{Path(a.bank).name}" if a.bank else ""
     return f"{pre}{a.encoder}_{'ag' if a.attention else 'plain'}_{a.loss}_s{a.seed}{post}"
@@ -114,11 +115,13 @@ def main(argv=None):
     ap.add_argument("--gate-sup", type=float, default=0.0, help="round 8 arm S: weight of the gate supervision loss")
     ap.add_argument("--slice-avg", action="store_true", help="round 9 arm A: slice attention weights fixed at 1/3")
     ap.add_argument("--gate-floor", type=float, default=0.0, help="round 9 arm F: lowest gate supervision target")
+    ap.add_argument("--wt-only", action="store_true", help="round 10 arm RW: three outputs, loss on whole tumour only")
     a = ap.parse_args(argv)
     assert not a.slice_attn or a.context == 1, "--slice-attn needs --context 1"
     assert not a.gate_sup or a.attention, "--gate-sup needs --attention"
     assert not a.slice_avg or a.slice_attn, "--slice-avg needs --slice-attn"
     assert not a.gate_floor or a.gate_sup, "--gate-floor needs --gate-sup"
+    assert not a.wt_only or a.target == "reg", "--wt-only needs --target reg"
     torch.set_num_threads(a.threads)
 
     out = ROOT / (a.out or f"runs/{run_name(a)}")
@@ -144,6 +147,8 @@ def main(argv=None):
     base_loss = LOSSES[a.loss]
     # several regions: the loss of each output channel, averaged
     loss_fn = lambda lg, t: torch.stack([base_loss(lg[:, j:j + 1], t[:, j:j + 1]) for j in range(t.shape[1])]).mean()
+    if a.wt_only:  # round 10 arm RW: the core and enhancing outputs get no training signal
+        loss_fn = lambda lg, t: base_loss(lg[:, :1], t[:, :1])
     train, val = (Slices(s, DATASETS[a.data], a.target, CHANNELS.get(a.data), a.context, a.context_gap)
                   for s in ["train", "val"])
     pool = (np.flatnonzero(train.index.case.isin(train_patients(train.index.case, a.train_frac)))

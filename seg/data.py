@@ -11,7 +11,7 @@ from . import ROOT
 DATA = ROOT / "data" / "slices"
 # msd3: MSD with the LGG channel order (T1w, FLAIR, T1gd); needs scripts/prepare_t1.py
 DATASETS = {"msd": DATA, "lgg": ROOT / "data" / "lgg_slices", "msd3": DATA, "ssa": ROOT / "data" / "ssa_slices",
-            "africa": ROOT / "data" / "africa_slices"}
+            "africa": ROOT / "data" / "africa_slices", "ped": ROOT / "data" / "ped_slices"}
 REGIONS = ["wt", "tc", "et"]  # round 9 three-region target: whole tumour, tumour core, enhancing tumour
 CHANNELS = {"msd3": "t1"}
 

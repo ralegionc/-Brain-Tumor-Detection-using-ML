@@ -9,6 +9,7 @@ any model sees these scans; the scores of all 8 are printed and stored in meta.j
     python scripts/prepare_ssa.py <folder with BraTS-SSA-*/ case folders> [--out data/ssa_slices]
 Round 9 (fresh BraTS-Africa): --require 95_Glioma keeps cases whose path contains that text, and
 --exclude <csv with a case column> drops cases already used (the round 8 BraTS-SSA 60).
+Round 10 (BraTS-PED): --pattern "BraTS-PED-*".
 Writes test_x.bin, test_y.bin, test_index.csv and meta.json in the data/slices format.
 """
 import argparse
@@ -56,10 +57,11 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--require", default="", help="keep only case folders whose path contains this")
     ap.add_argument("--exclude", default="", help="csv with a case column: cases to leave out")
+    ap.add_argument("--pattern", default="BraTS-SSA-*", help="case folder names (round 10: BraTS-PED-*)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cases = sorted(p for p in Path(a.src).rglob("BraTS-SSA-*") if p.is_dir() and any(p.iterdir()))
+    cases = sorted(p for p in Path(a.src).rglob(a.pattern) if p.is_dir() and any(p.iterdir()))
     cases = [c for c in cases if not any(q.is_dir() for q in c.iterdir())]  # leaf case folders only
     if a.require:
         cases = [c for c in cases if a.require in str(c)]
@@ -100,7 +102,7 @@ def main():
     pd.DataFrame(rows).to_csv(out / "test_index.csv", index=False)
     meta = json.load(open(DATA / "meta.json"))
     json.dump({**meta, "counts": {"test": len(X)}, "source": a.src, "require": a.require, "exclude": a.exclude,
-               "cases": len(cases), "orientation": best, "orientation_scores": score},
+               "pattern": a.pattern, "cases": len(cases), "orientation": best, "orientation_scores": score},
               open(out / "meta.json", "w"), indent=1)
     print(f"{len(cases)} cases, {len(X)} slices -> {out}", flush=True)
 
