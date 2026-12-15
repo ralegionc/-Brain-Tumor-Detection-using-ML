@@ -761,3 +761,25 @@ My expectation, written down so it can be wrong:
 - H34a is a coin flip. H34b and H34c fail: I think round 9's Africa gain was seed luck.
 - H35a and H35b hold.
 - After Holm, I expect H32a, H32b, H35a and H35b to survive.
+
+### Round 10 addendum, 2026-12-15, before the full round 10 runs
+
+Smoke runs: 2 epochs on 30 training cases and 3 patients per test set; no test-set score from them
+is used.
+- **The first nnU-Net smoke run failed.** The gated trainer crashed at start: nnunetv2 2.8.1 picks
+  the builder's argument list by looking for a parameter named `plans_manager`, and the gated
+  builder took `*args`. The builder now names its parameters. The network and gates are unchanged.
+- **The second smoke run passed.**
+  - Both trainings ran at once, one per T4, at 259 to 280 s per epoch (gated 265 s, plain 271 s on
+    average). Alone, one training ran at about 230 s.
+  - Estimated session time: 100 epochs at about 270 s is 7.5 h. Preprocessing adds 0.25 h and
+    scoring the four test sets about 1.4 h, so about 9.2 h. Both checks pass (under 300 s per epoch,
+    under 11.5 h per session), so the paired schedule stands: (NG0, N1), (NG1, N2), (NG2, N0 shift
+    predictions).
+  - Gated training, prediction, and the finest-gate probe all ran. The shift-set truth matched the
+    2D data on all three sets (orientation 0 for Africa and SSA, 4 for BraTS-PED).
+- **The 2D smoke run passed.** RW trained with loss on whole tumour only, and every 2D arm was
+  scored on BraTS-PED, with no errors.
+- **Order:** the 2D notebook and nnU-Net session 1 start together, using both of Kaggle's GPU
+  session slots, then sessions 2 and 3 follow. Session 3 will probably wait for the next weekly
+  quota.

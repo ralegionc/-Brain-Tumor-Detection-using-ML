@@ -24,6 +24,11 @@ class nnUNetTrainer_BTA(nnUNetTrainer):
 
 
 class nnUNetTrainer_BTAG(nnUNetTrainer_BTA):
+    # nnunetv2 2.8 inspects this signature for 'plans_manager' (training and inference alike) to pick
+    # the argument list, so it must be spelled out rather than taken as *args
     @staticmethod
-    def build_network_architecture(*args, **kwargs):
-        return add_gates(nnUNetTrainer.build_network_architecture(*args, **kwargs))
+    def build_network_architecture(plans_manager, configuration_manager, num_input_channels,
+                                   num_output_channels, enable_deep_supervision=True):
+        return add_gates(nnUNetTrainer.build_network_architecture(
+            plans_manager, configuration_manager, num_input_channels, num_output_channels,
+            enable_deep_supervision))
