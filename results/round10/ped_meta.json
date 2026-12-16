@@ -1,0 +1,34 @@
+{
+ "size": 128,
+ "spacing_mm": [
+  1.75,
+  1.75,
+  1.0
+ ],
+ "channels": [
+  "FLAIR",
+  "T1gd",
+  "T2w"
+ ],
+ "counts": {
+  "test": 12132
+ },
+ "x_dtype": "float16",
+ "y_dtype": "uint8",
+ "source": "/kaggle/input/2023-brats-pediatric-full/ASNR-MICCAI-BraTS2023-PED-Challenge-TrainingData",
+ "require": "",
+ "exclude": "",
+ "pattern": "BraTS-PED-*",
+ "cases": 99,
+ "orientation": 2,
+ "orientation_scores": {
+  "0": 0.5095037746208793,
+  "1": 0.563836284864203,
+  "2": 0.9345958654552895,
+  "3": 0.569236314887709,
+  "4": 0.9258250019952273,
+  "5": 0.5533368902048041,
+  "6": 0.5105794913727396,
+  "7": 0.5804322702924698
+ }
+}

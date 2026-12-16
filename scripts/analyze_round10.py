@@ -138,15 +138,15 @@ def main():
             continue
         g = lambda T_, c="dice", f=np.mean: f(T_[arm][c]) if arm in T_ else np.nan
         S.append({"arm": arm, "dice": g(R), "dice_small": R[arm].dice[small].mean() if arm in R else np.nan,
-                  "hd95_median": g(R, "hd95", np.median), "fp_distant_ml": g(R, "fp_distant_ml"),
+                  "hd95_median": g(R, "hd95", np.nanmedian), "fp_distant_ml": g(R, "fp_distant_ml"),
                   "tc_dice": g(TC) if arm not in ("RW",) else np.nan, "et_dice": g(ET) if arm not in ("RW",) else np.nan,
                   "africa_dice": g(AF), "africa_fp_distant_ml": g(AF, "fp_distant_ml"),
-                  "ped_dice": g(PD), "ped_hd95_median": g(PD, "hd95", np.median), "ped_fp_distant_ml": g(PD, "fp_distant_ml"),
+                  "ped_dice": g(PD), "ped_hd95_median": g(PD, "hd95", np.nanmedian), "ped_fp_distant_ml": g(PD, "fp_distant_ml"),
                   "ssa_dice": g(SS)})
     Sdf = pd.DataFrame(S)
     Sdf.to_csv(R10 / "summary.csv", index=False)
     L.append("Every arm (HD95 in mm, false alarms in mL per patient; N0 is round 9's single nnU-Net run; RW's "
-             "untrained sub-region outputs are not scored):\n")
+             "untrained sub-region outputs are not scored; HD95 is undefined when a run finds no tumour, which happened for one BraTS-PED patient in 3 of 42 runs, and those patients are left out of HD95 only):\n")
     L.append(Sdf.round(4).to_markdown(index=False) + "\n")
     sp = pd.DataFrame(sum((spread(f) for f in ["test_metrics.csv", "africa_metrics.csv", "ped_metrics.csv"]), []))
     if len(sp):

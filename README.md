@@ -37,6 +37,10 @@ What I found, in short:
   small tumours (0.88 against 0.85). Looking at the slices above and below helps a little, but
   simply averaging them works just as well as the "attention" version. A gain on African scans in
   round 8 did not repeat on 35 new African patients.
+- **The 3D model's lead grows on unfamiliar scans, and attention does not help it either.** On
+  scans from African hospitals it is 0.06 ahead of the plain model (0.90 against 0.84), and on
+  children's brain tumours, a different disease that no model here had seen, 0.055 ahead (0.86
+  against 0.80). Adding attention gates to the 3D model changed nothing, in three runs each.
 - **Its size estimates come with an honest range**, one that holds the true size for about 9
   patients in 10. That promise broke on scans from a different dataset, which is a
   reminder to check a model on new data before trusting it.
@@ -71,7 +75,9 @@ trained on such planted small tumours to see whether that fixes them.
 [Round 8](#round-8-better-kinds-of-attention) tried three better-founded kinds of attention and a
 second dataset from Sub-Saharan Africa, and [Round 9](#round-9-a-3d-reference-sub-regions-and-a-fresh-retest)
 added a 3D nnU-Net reference, the tumour sub-regions, a multiple-testing correction and a retest
-on fresh patients. A [demo page](https://ralegionc.github.io/-Brain-Tumor-Detection-using-ML/) shows the models' output
+on fresh patients. [Round 10](#round-10-3d-on-new-scans-gates-in-3d-and-the-three-region-gain-retested)
+scored nnU-Net on fresh African scans and on children's tumours (BraTS-PED), put attention gates
+into nnU-Net's 3D network, and tested where the three-region model's gains come from. A [demo page](https://ralegionc.github.io/-Brain-Tumor-Detection-using-ML/) shows the models' output
 patient by patient.
 
 **In one paragraph:** attention gates never improved Dice. At short training they trimmed false
@@ -89,7 +95,8 @@ made planted ones easy (0.56 to 0.91 Dice at 5 to 10 mL) and did nothing for rea
 the model learned the planting, not the size. Supervised gates do focus on the tumour and cut
 false alarms, but no form of attention moved Dice; slice attention is no better than averaging
 the slices, and a short-trained 3D nnU-Net beats every 2D model by 0.012 Dice (0.030 on small
-tumours).
+tumours). The 3D lead grows under shift (+0.060 on fresh African scans, +0.055 on children's
+tumours), and attention gates added to the 3D network change nothing (-0.001 over three runs each).
 
 ![Best case for the gates](figures/hero_false_alarms.png)
 
@@ -794,6 +801,83 @@ would have held. Before the runs I expected at most the H27 tests to survive the
 Full verdicts, the descriptive table for every model and the round 8 correction are in
 [results/verdicts_round9.md](results/verdicts_round9.md).
 
+## Round 10: 3D on new scans, gates in 3D, and the three-region gain retested
+
+Round 10 was written down in [PREREGISTRATION.md](PREREGISTRATION.md) on 2026-12-09, after the
+round 9 results and before any round 10 code was run. One note was added before the full runs,
+after two short test runs: a fix to the gated trainer's code (it crashed at start under nnU-Net
+2.8.1) and the measured run times. It had four aims:
+
+- **Does nnU-Net's lead hold on new scans? (N)** Three nnU-Net runs (round 9's, plus two new
+  ones), scored on round 9's 35 fresh BraTS-Africa patients and on a new test set: 99 children's
+  brain tumours from BraTS-PED (Kazerooni et al. 2023), which no model in this project had seen.
+  Children's tumours are mostly a different disease from adult gliomas, so this is a bigger shift
+  than the African scans.
+- **Attention gates in 3D (NG).** The question left open in every earlier round: maybe gates
+  need 3D context to help. Oktay-style gates on all five skip connections of nnU-Net's 3D
+  network, three runs, against the three plain nnU-Net runs.
+- **Where did round 9's three-region gain come from? (RW)** In round 9 the three-region model
+  (whole tumour, tumour core, enhancing tumour) did better than the plain model on African scans,
+  which was not a planned test. Round 10 adds a control: the same three-output network trained on
+  whole tumour only. If the gain comes from the extra labels, the control should not have it.
+- **More nnU-Net runs.** Round 9's two nnU-Net claims rested on one run; round 10 retests them
+  with three.
+
+The 13 tests are Holm-corrected together, as in round 9.
+
+![Round 10](figures/round10.png)
+
+| | Pre-registered claim | Verdict (after Holm) |
+|---|---|---|
+| H32a | nnU-Net beats the plain 2D model on fresh African scans | **Supported**: +0.060 [+0.024, +0.102] |
+| H32b | nnU-Net beats the plain 2D model on children's tumours | **Supported**: +0.055 [+0.033, +0.081] |
+| H32c | nnU-Net's lead is bigger on African scans than on the MSD test | **Not supported** (passes uncorrected, Holm p 0.051): +0.048 [+0.011, +0.092] |
+| H33a | 3D gates raise Dice by at least 0.005 | **Not supported**: -0.001 [-0.002, +0.001] |
+| H33b | 3D gates raise Dice on the smallest quarter by at least 0.01 | **Not supported**: -0.002 [-0.007, +0.003] |
+| H33c | 3D gates cut distant false alarms | **Not supported**: +0.04 [-0.03, +0.12] mL |
+| H33d | 3D gates raise enhancing-tumour Dice by at least 0.01 | **Not supported**: +0.000 [-0.003, +0.004] |
+| H33e | 3D gates cut distant false alarms on fresh African scans | **Not supported**: +0.13 [-0.01, +0.34] mL |
+| H34a | The three-region model beats plain on children's tumours | **Supported**: +0.011 [+0.004, +0.019] |
+| H34b | ... and beats the whole-tumour-only control there | **Not supported**: +0.001 [-0.006, +0.009] |
+| H34c | ... and beats the control on fresh African scans | **Not supported** (passes uncorrected): +0.025 [+0.002, +0.060] |
+| H35a | nnU-Net (3 runs) beats plain 2D by at least 0.01 | **Supported**: +0.012 [+0.007, +0.018] |
+| H35b | ... by at least 0.02 on the smallest quarter | **Supported**: +0.028 [+0.011, +0.048] |
+
+Five of the thirteen held after the correction; seven would have held without it. Before the
+runs I expected four to survive (H32a, H32b, H35a, H35b) and called H34a a coin flip.
+
+1. **nnU-Net's lead grows on unfamiliar scans.** On the MSD test it is 0.012 ahead of the plain
+   2D model. On 35 fresh African patients it is 0.060 ahead (0.901 against 0.841), and on 99
+   children's tumours 0.055 (0.857 against 0.802). Every 2D model tried in this project,
+   attention or not, sits between 0.78 and 0.83 on the children's scans; all six nnU-Net runs sit
+   between 0.855 and 0.865. The median boundary error on children falls from 11.7 mm to about
+   4 mm. The test of whether the lead is *bigger* on African scans than on MSD just missed after
+   correction (p 0.051), so "bigger under shift" is likely but not established.
+2. **Attention gates do nothing in 3D either.** Across three runs each, gated nnU-Net is level
+   with plain nnU-Net on overall Dice (-0.001), small tumours, enhancing tumour and false alarms,
+   on the MSD test and on fresh African scans. The gates are not dead: the finest gate is more
+   open inside the tumour (0.52 to 0.57) than beyond 15 mm (0.21 to 0.30), the same mild
+   spotlight seen in 2D in round 3. Outside the planned tests, gated nnU-Net was slightly ahead on
+   BraTS-SSA (+0.004) and on children (+0.005), both with intervals just above zero. Those are
+   small, unplanned and sit beside five planned nulls, so I read them as noise until retested.
+   Ten rounds in, no form of attention gate has moved whole-tumour Dice on this data.
+3. **The three-region gain is real on children, but it is not the extra labels.** The
+   three-region model beats the plain model on children's tumours (+0.011, survives correction),
+   but the control trained on whole tumour only does just as well (+0.001 between them). Whatever
+   helps, it is not learning tumour core and enhancing tumour. The control differs from the plain
+   model only in two unused output channels and in being trained with the later rounds' code and data
+   loading, so the gain comes from one of those. On the
+   fresh African scans the picture is different: the three-region model beats the control by
+   0.025, and the control is level with plain, which would point to the labels, but that test
+   does not survive the correction. Round 9's African gain stays unexplained.
+4. **Round 9's nnU-Net results hold with three runs.** +0.012 overall and +0.028 on small
+   tumours, against +0.012 and +0.030 from one run. The three runs agree closely on the MSD test
+   (0.9147 to 0.9160) and less closely on the African scans (0.894 to 0.905).
+
+HD95 on the children's scans leaves out one patient in 3 of 42 runs, where the model found no
+tumour at all. Full verdicts, every model on all four test sets, run-to-run spread and the gate
+profile are in [results/verdicts_round10.md](results/verdicts_round10.md).
+
 ## What this does not show
 
 - **No radiologist in the loop.** The original project refined segmentations with radiologist
@@ -810,9 +894,12 @@ Full verdicts, the descriptive table for every model and the round 8 correction 
   dataset-shift results (H5, H6, H8, H9) were not rerun at full budget, so they describe
   undertrained models.
 - **2D at 128 px.** Even at full budget (0.904 Dice) this is below published 3D BraTS
-  whole-tumour results. Round 9's nnU-Net reference shows the gap on this data (0.916 at 100
-  epochs, one seed), but attention gates themselves were never tried in 3D, where the context
-  they summarise is larger.
+  whole-tumour results. Rounds 9 and 10 show the gap on this data with nnU-Net (0.916 at 100
+  epochs, three runs). Round 10's 3D gates are one design (Oktay gates on every skip) at a tenth
+  of nnU-Net's usual training; other 3D attention designs were not tried.
+- **nnU-Net is scored after the 2D cropping.** To share pixels with the 2D models, its
+  predictions go through the same crop and 128 px resampling. Its native 3D Dice at 1 mm is a
+  little lower (0.912 on MSD, 0.899 on African scans, 0.855 on children).
 - **Some comparisons rest on one seed.** The loss comparisons and the VGG-19 runs are single
   seeds; enhancing tumour has two. Everything in rounds 4 and 5 has three.
 - **Failure flagging is tested on one model family.** The disagreement flag in round 5 uses
@@ -831,8 +918,11 @@ Full verdicts, the descriptive table for every model and the round 8 correction 
 - **Sub-regions at one budget.** Round 9 trains all three BraTS regions at full budget, but
   only with VGG-16 and only on the MSD data; the fresh African scans were scored for whole
   tumour only.
-- **Many tests, corrected late.** Rounds 1 to 8 were not corrected for running many tests; round 9
-  is, and applying the same correction to round 8 drops one of its passes.
+- **Many tests, corrected late.** Rounds 1 to 8 were not corrected for running many tests; rounds
+  9 and 10 are, and applying the same correction to round 8 drops one of its passes.
+- **The three-region control is not a clean ablation.** Round 10's whole-tumour-only control
+  shares the three-region network but was trained with later code than the round 4 plain model,
+  so a gain it shares with the three-region model cannot be pinned on the head or on the code.
 
 ## Reproduce
 
@@ -939,6 +1029,16 @@ bank metadata into `results/round7/`, then:
 python scripts/analyze_round7.py
 ```
 
+Rounds 8 to 10 follow the same pattern. Round 10 is `scripts/kaggle/nnunet_kernel10.py` (three
+sessions, set by `SESSION`; each trains two nnU-Net runs at once, one per T4, with the trainers in
+`scripts/kaggle/nnunet_trainers.py` and the 3D gates in `scripts/kaggle/gated_unet3d.py`) and
+`scripts/kaggle/train_kernel10.py` (the whole-tumour-only control and every 2D model on
+BraTS-PED). Put their `runs/` into `runs/` and the set metadata into `results/round10/`, then:
+
+```bash
+python scripts/analyze_round10.py
+```
+
 The exact package versions used are in `requirements-lock.txt`.
 
 `prepare_data.py` streams volumes out of the tar without extracting it and writes about 6 GB of
@@ -963,7 +1063,7 @@ python -m pytest tests
 ```
 seg/            data loading, models, losses, metrics, training
 scripts/        data preparation, run queues, analysis per round, gate probe, figures
-scripts/kaggle/ the Kaggle notebooks for rounds 4 to 9 and the slice hashes they check against
+scripts/kaggle/ the Kaggle notebooks for rounds 4 to 10 and the slice hashes they check against
 tests/          unit tests
 results/        summary tables, paired comparisons, verdicts, logs
 figures/        README figures
@@ -988,6 +1088,7 @@ Model weights are not committed (125 MB each); rerun the queue to regenerate the
 | 27 Nov 2026 | Round 7: training on planted small tumours |
 | 4 to 5 Dec 2026 | Round 8: mirror attention, slice attention, supervised gates, BraTS-SSA test set |
 | 5 to 6 Dec 2026 | Round 9: nnU-Net reference, sub-regions, averaged slices, gate floor, fresh BraTS-Africa retest, Holm correction |
+| 9 to 16 Dec 2026 | Round 10: nnU-Net on fresh African scans and BraTS-PED, 3D attention gates, whole-tumour-only control, three nnU-Net runs |
 
 Each round's hypotheses were written down before its runs; the dates are in
 [PREREGISTRATION.md](PREREGISTRATION.md).
@@ -1005,6 +1106,8 @@ project above is pixel-level segmentation and shares no code or data with it.
   Data licence CC BY-SA 4.0.
 - Adewole et al. (2023). The Brain Tumor Segmentation (BraTS) Challenge 2023: Glioma Segmentation
   in Sub-Saharan Africa Patient Population (BraTS-Africa). arXiv:2305.19369.
+- Kazerooni et al. (2023). The Brain Tumor Segmentation (BraTS) Challenge 2023: Focus on Pediatrics
+  (CBTN-CONNECT-DIPGR-ASNR-MICCAI BraTS-PEDs). arXiv:2305.17033.
 - Isensee, Jaeger, Kohl, Petersen and Maier-Hein (2021). nnU-Net: a self-configuring method for
   deep learning-based biomedical image segmentation. *Nature Methods* 18, 203-211.
 - Holm (1979). A Simple Sequentially Rejective Multiple Test Procedure. *Scandinavian Journal of

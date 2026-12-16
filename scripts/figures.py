@@ -653,6 +653,46 @@ def round9():
     plt.close(fig)
 
 
+def round10():
+    """nnU-Net on new scans, 3D attention gates, the three-region gain against a whole-tumour-only control."""
+    import importlib
+    a10 = importlib.import_module("analyze_round10")
+    from scripts.analyze import boot_ci
+    R = a10.per_patient("test_metrics.csv")
+    AF, PD, SS = (a10.per_patient(f) for f in ["africa_metrics.csv", "ped_metrics.csv", "ssa_metrics.csv"])
+    small = R["P"].gt_ml <= a10.SMALL_ML
+    fig, ax = plt.subplots(1, 3, figsize=(16, 4.8))
+
+    def dots(a, rows, title):
+        for i, (lab, d, c) in enumerate(rows):
+            m, lo, hi = boot_ci(np.asarray(d, float))
+            a.errorbar(m, i, xerr=[[m - lo], [hi - m]], fmt="o", color=c, ms=6, capsize=3, mec=BG)
+        a.axvline(0, color=MUTED, lw=1)
+        a.set_yticks(range(len(rows)), [lab for lab, _, _ in rows])
+        a.invert_yaxis()
+        a.grid(color=GRID, lw=0.5, axis="x")
+        a.set_title(title, color=INK, fontsize=10, loc="left")
+        a.set_xlabel("Dice difference, 95% CI")
+
+    d = lambda T, a, b, m=None: (T[a].dice - T[b].dice)[m] if m is not None else T[a].dice - T[b].dice
+    sets = [("MSD test (117)", R, None), ("MSD smallest quarter (30)", R, small),
+            ("fresh BraTS-Africa (35)", AF, None), ("BraTS-SSA (60)", SS, None), ("BraTS-PED, children (99)", PD, None)]
+    dots(ax[0], [(lab, d(T, "N", "P", m), PLAIN) for lab, T, m in sets],
+         "3D nnU-Net (3 runs) minus plain 2D model")
+    dots(ax[1], [(lab, d(T, "NG", "N", m), GATED) for lab, T, m in sets],
+         "3D with attention gates minus plain 3D")
+    dots(ax[2], [(f"{nm}, {lab}", d(T, a, b), c) for lab, T in [("children", PD), ("Africa", AF)]
+                 for nm, a, b, c in [("3 regions - plain", "RP", "P", PLAIN),
+                                     ("3 regions - WT-only", "RP", "RW", GATED),
+                                     ("WT-only - plain", "RW", "P", MUTED)]],
+         "2D, three-region net: labels or not?")
+    fig.suptitle("Round 10: the 3D lead grows on new scans, 3D gates add nothing, and on children the extra labels are not the gain",
+                 x=0.01, ha="left", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(FIG / "round10.png", dpi=130)
+    plt.close(fig)
+
+
 def main():
     FIG.mkdir(exist_ok=True)
     round5()
@@ -660,6 +700,7 @@ def main():
     round7()
     round8()
     round9()
+    round10()
     S = pd.read_csv(ROOT / "results" / "summary.csv")
     curves(set(S.run))
     threshold_curve()
