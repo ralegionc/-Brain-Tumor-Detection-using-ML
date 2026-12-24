@@ -783,3 +783,17 @@ is used.
 - **Order:** the 2D notebook and nnU-Net session 1 start together, using both of Kaggle's GPU
   session slots, then sessions 2 and 3 follow. Session 3 will probably wait for the next weekly
   quota.
+
+## Note added after an audit (2026-12-23): duplicate scans
+
+The split in `scripts/prepare_data.py` hashes the MSD case ID. MSD Task01 holds 116 scans under two
+IDs each, which was not known when any round was registered. 41 of the 117 test cases have a copy in
+training, 3 share a scan with validation, and 8 pairs sit inside the test set. That leaves 65 clean,
+distinct test scans (`results/duplicates.csv`, `results/clean_test_ids.txt`).
+
+The registered verdicts are kept as they were scored on all 117. `scripts/clean_split.py` rescores
+saved predictions on the 65 clean scans. This is a post hoc check, with no retraining and no new
+correction for multiple tests. On those scans H20a would fail (83.1% coverage against 85%), H7b would
+miss its fixed 0.877 mark, H5a and H22c would pass, and H29a would pass only before the Holm
+correction. nnU-Net's lead over the 2D model and the null results for the attention gates stand. Any
+future round should build its data with `prepare_data.py --group-duplicates`.

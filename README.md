@@ -10,11 +10,21 @@ make such models better.
 **[Try the demo](https://ralegionc.github.io/-Brain-Tumor-Detection-using-ML/)**: pick a patient,
 scroll through their scan, and compare the model's outline with the doctor's.
 
+> **Correction, 23 December 2026: some test scans were also in the training data.** The public
+> dataset holds 116 scans twice under different patient IDs, and the split went by ID. 41 of the
+> 117 test patients therefore have the same scan in training. On the 65 test scans with no copy
+> elsewhere, the plain model scores 0.887 instead of 0.904 and nnU-Net 0.901 instead of 0.916. The
+> main comparisons hold, a few smaller verdicts change, and nothing has been retrained yet. Unless
+> a passage says otherwise, the numbers below are the original ones on all 117. Details:
+> [Duplicate scans](#duplicate-scans-in-the-test-set).
+
 What I found, in short:
 
-- **The model is good on typical tumours.** Its outline overlaps the doctor's by about 0.93 on a
-  scale from 0 to 1. Two doctors drawing the same tumour usually agree to about 0.75 to 0.85,
-  though the comparison flatters the model, which was trained to copy this dataset's doctors.
+- **The model is good on typical tumours.** Its outline overlaps the doctor's by 0.92 for the
+  middle patient, on a scale from 0 to 1. Published agreement between doctors on this kind of scan
+  runs from about 0.74 to 0.85 depending on the part of the tumour, but that is not a like-for-like
+  comparison: this score is for the whole tumour, and the model was trained to copy this
+  dataset's doctors.
 - **The popular tricks did not help.** "Attention gates", an add-on meant to make the model focus
   on the tumour, and special training rules for rare things (a tumour is a small part of the
   brain) gave no real improvement in any setting tested. Training longer mattered far more.
@@ -28,25 +38,30 @@ What I found, in short:
   starts. Where the three copies disagree, it is often wrong, and flagging the 10% most-disputed
   patients catches more than half of the worst results.
 - **Attention that is told where to look does look there.** Given a training signal, the gates
-  open on the tumour and shut elsewhere, and false alarms far from the tumour drop, including on
-  scans from hospitals in Sub-Saharan Africa the model never saw. The overall score still did not
-  move. Letting the model compare the two halves of the brain, or look at the slices above and
-  below, also changed the score by less than 0.01.
+  open on the tumour and shut elsewhere, and false alarms far from the tumour drop on the main
+  test set. On new kinds of scan they did not help: the score fell by 0.034 on 35 new African
+  patients and by 0.019 on children, and the drop in false alarms on African scans did not survive
+  the correction for multiple tests. Letting the model compare the two halves of the brain, or look
+  at the slices above and below, also changed the score by less than 0.01.
 - **A standard 3D model beats all of it.** nnU-Net, the usual off-the-shelf 3D tool, trained for
   a fraction of its normal time, scores 0.916 against 0.904 for the plain model and gains most on
   small tumours (0.88 against 0.85). Looking at the slices above and below helps a little, but
   simply averaging them works just as well as the "attention" version. A gain on African scans in
   round 8 did not repeat on 35 new African patients.
-- **The 3D model's lead grows on unfamiliar scans, and attention does not help it either.** On
-  scans from African hospitals it is 0.06 ahead of the plain model (0.90 against 0.84), and on
-  children's brain tumours, a different disease that no model here had seen, 0.055 ahead (0.86
-  against 0.80). Adding attention gates to the 3D model changed nothing, in three runs each.
-- **Its size estimates come with an honest range**, one that holds the true size for about 9
-  patients in 10. That promise broke on scans from a different dataset, which is a
-  reminder to check a model on new data before trusting it.
+- **The 3D model stays ahead on unfamiliar scans, and attention does not help it either.** On
+  children's brain tumours, a different disease that no model here had seen, it is 0.055 ahead of
+  the plain model (0.86 against 0.80). On scans from African hospitals it is 0.060 ahead on one
+  group of 35 patients but 0.021 ahead on another 60, or 0.035 over all 95, and a few failed scans
+  drive much of that. The planned test of whether the African lead is really bigger just missed.
+  Adding attention gates to the 3D model changed nothing, in three runs each.
+- **Its size estimates come with a range** meant to hold the true size for 9 patients in 10. It
+  held for 85.5% of the test patients, and for 83.1% once repeated scans are removed. It broke badly
+  on scans from a different dataset, which is a reminder to check a model on new data before
+  trusting it.
 
 Every test was written down before it was run ([PREREGISTRATION.md](PREREGISTRATION.md)), so the
-results could not be tuned to look good. The rest of this page is the technical write-up.
+results could not be tuned to look good. The rescoring without repeated scans came later and is
+marked as such. The rest of this page is the technical write-up.
 
 ## Technical summary
 
@@ -60,7 +75,8 @@ in the brain.
 The usual story is that attention gates "focus the network on the tumour and cut false
 positives" and that imbalance losses "fix class imbalance". Both claims were written down as
 testable hypotheses in [PREREGISTRATION.md](PREREGISTRATION.md) before any model was trained,
-then scored on 117 held-out patients. A second round, also pre-registered, then asked whether
+then scored on 117 test patients (65 of them free of [duplicate scans](#duplicate-scans-in-the-test-set)).
+A second round, also pre-registered, then asked whether
 Tversky is just a lower threshold, whether gates help on a harder sub-region or on scans with
 the skull left in, and why VGG beat InceptionV3 ([Round 2](#round-2-four-follow-up-questions)).
 [Round 3](#round-3-what-the-gates-do-and-a-dataset-shift) looked inside the gates and tested a
@@ -93,10 +109,11 @@ and collapse on a new one. Planted tumours show Dice falling from 0.88 at 80 mL 
 and naturally small tumours are harder still at the same size. Training on planted small tumours
 made planted ones easy (0.56 to 0.91 Dice at 5 to 10 mL) and did nothing for real small tumours:
 the model learned the planting, not the size. Supervised gates do focus on the tumour and cut
-false alarms, but no form of attention moved Dice; slice attention is no better than averaging
+false alarms on the MSD test, but no form of attention raised Dice, and supervised gates lowered it
+on fresh African and children's scans; slice attention is no better than averaging
 the slices, and a short-trained 3D nnU-Net beats every 2D model by 0.012 Dice (0.030 on small
-tumours). The 3D lead grows under shift (+0.060 on fresh African scans, +0.055 on children's
-tumours), and attention gates added to the 3D network change nothing (-0.001 over three runs each).
+tumours). The 3D model also leads under shift (+0.060 on 35 fresh African scans, +0.021 on the 60
+of BraTS-SSA, +0.055 on children's tumours), and attention gates added to the 3D network change nothing (-0.001 over three runs each).
 
 ![Best case for the gates](figures/hero_false_alarms.png)
 
@@ -104,6 +121,44 @@ tumours), and attention gates added to the 3D network change nothing (-0.001 ove
 maps were stored, the three slices where the gates removed the most false-alarm area. Red is
 false alarm, amber is missed tumour, the white line is the true boundary. On average the
 effect is far smaller, as the results below show.*
+
+## Duplicate scans in the test set
+
+MSD Task01 lists 484 patients, but 116 scans appear twice under different IDs, with slightly
+different labels. `prepare_data.py` split by a hash of the ID, so copies landed on both sides:
+41 train-test pairs, 22 train-validation, 3 validation-test, 8 inside the test set and 42 inside
+one of the others. An audit found this after round 10. [scripts/clean_split.py](scripts/clean_split.py)
+finds the pairs and rescores the saved predictions on the 65 test scans that have no copy in
+training or validation, counting each repeated test scan once.
+
+| Dice | All 117 | 41 with a copy in training | 65 clean |
+|---|---|---|---|
+| nnU-Net, 3 runs | 0.915 | 0.934 | 0.901 |
+| VGG-16 plain, full budget | 0.904 | 0.925 | 0.887 |
+| VGG-16 plain, 600 steps | 0.885 | 0.911 | 0.864 |
+| VGG-16 plain, 10% of patients | 0.863 | 0.892 | 0.836 |
+
+The gap is about as wide for models that barely trained, so part of it may be that the clean scans
+are harder rather than that the models memorised the others. Only retraining can separate the two.
+
+**What holds on the clean scans:** nnU-Net's lead over the 2D model (+0.014 [+0.005, +0.024]), and
+the null results for attention gates in 2D (-0.001 [-0.003, +0.001]) and 3D (+0.000 [-0.002, +0.002]).
+
+**What changes:**
+
+- H20a fails: the 90% volume ranges cover 83.1%, under the 85% bar.
+- H7b misses its fixed 0.877 mark, but InceptionV3 at 2x input still matches VGG-16 on the same scans.
+- H5a (gates on enhancing tumour, 600 steps) and H22c (small against full-size plants) would now
+  pass. Both are after-the-fact readings on a smaller set. The full-budget test of gates on
+  enhancing tumour (H28a) was null on all 117.
+- H29a (slice attention is just averaging) still passes on its own, but not after the correction
+  for multiple tests.
+
+The African and children's test sets are separate datasets, so these copies do not touch their
+scores. The validation set shares 22 scans with training, so the thresholds, blob cut-offs and
+volume ranges tuned on it, and the round 6 donor tumours, are affected too. Full tables:
+[results/clean_split.md](results/clean_split.md). To build a split that keeps copies together, run
+`prepare_data.py --group-duplicates`; every published run predates that option.
 
 ## Findings
 
@@ -137,10 +192,10 @@ point 2.
 
 | | |
 |---|---|
-| Data | MSD Task01 BrainTumour: 484 BraTS 2016/17 patients, 1 mm isotropic, skull-stripped |
+| Data | MSD Task01 BrainTumour: 484 BraTS 2016/17 cases (368 distinct scans), 1 mm isotropic, skull-stripped |
 | Inputs | FLAIR, T1gd, T2w (T1w dropped so ImageNet 3-channel stems fit) |
 | Target | Whole tumour: oedema, non-enhancing core and enhancing tumour as one class |
-| Split | By patient (CRC32 hash): 314 train, 53 validation, 117 test |
+| Split | By case ID (CRC32 hash): 314 train, 53 validation, 117 test. 41 test cases have a [copy in training](#duplicate-scans-in-the-test-set) |
 | Slices | Axial, z-scored per channel inside the brain, cropped to 224 and resampled to 128 x 128 (1.75 mm pixels); slices under 5% brain dropped. 39,176 train, 14,529 test |
 | Model | U-Net decoder on an ImageNet encoder (VGG-16-BN, VGG-19-BN or InceptionV3, cut into 5 stages); optional additive attention gates (Oktay et al. 2018) on all four skips |
 | Training | 600 steps of batch 16, AdamW 3e-4, cosine decay, left-right flips and intensity jitter; final weights, no checkpoint picking. Output bias starts at the tumour prior. Round 4: 24,500 steps on a GPU |
@@ -562,7 +617,7 @@ itself, or about the kind of tumour that happens to be small?
 
 | | Pre-registered claim | Verdict |
 |---|---|---|
-| H20a | 90% volume ranges from VGG-16 cover at least 85% of MSD test patients | **Supported**, narrowly: 85.5% |
+| H20a | 90% volume ranges from VGG-16 cover at least 85% of MSD test patients | **Supported**, narrowly: 85.5%. Fails on the [clean scans](#duplicate-scans-in-the-test-set): 83.1% |
 | H20b | InceptionV3 ranges hold on MSD test but cover under 80% on the LGG dataset | **Supported**: 88.9% and 26.4% |
 | H20c | Recalibrating on 20 LGG patients restores at least 85% coverage | **Supported**: 90.8%, but the ranges are useless (median 325 mL) |
 | H20d | Weighted conformal fixes LGG with MSD calibration only | **Not supported**: 67.3% |
@@ -574,7 +629,8 @@ itself, or about the kind of tumour that happens to be small?
 1. **Volume ranges (split conformal prediction).** Each patient's predicted volume (mean of
    three seeds) gets a range sized so that, on 53 validation patients, the true volume falls
    inside it for 90% of them. On the 117 test patients the VGG-16 ranges cover 85.5%, with a
-   median width of 30 mL. That passes the 85% bar, but only just. The guarantee assumes test
+   median width of 30 mL. That passes the 85% bar, but only just, and it fails at 83.1% on the 65
+   test scans with no copy elsewhere. The guarantee assumes test
    patients look like the calibration patients, and the LGG dataset shows what happens when
    they do not: coverage falls to 26%. Recalibrating on 20 LGG patients brings it back to 91%,
    but only by making the ranges so wide (median 325 mL) that they say almost nothing. Weighting
@@ -846,13 +902,15 @@ The 13 tests are Holm-corrected together, as in round 9.
 Five of the thirteen held after the correction; seven would have held without it. Before the
 runs I expected four to survive (H32a, H32b, H35a, H35b) and called H34a a coin flip.
 
-1. **nnU-Net's lead grows on unfamiliar scans.** On the MSD test it is 0.012 ahead of the plain
+1. **nnU-Net stays ahead on unfamiliar scans, and its lead looks larger on some.** On the MSD test it is 0.012 ahead of the plain
    2D model. On 35 fresh African patients it is 0.060 ahead (0.901 against 0.841), and on 99
    children's tumours 0.055 (0.857 against 0.802). Every 2D model tried in this project,
    attention or not, sits between 0.78 and 0.83 on the children's scans; all six nnU-Net runs sit
    between 0.855 and 0.865. The median boundary error on children falls from 11.7 mm to about
    4 mm. The test of whether the lead is *bigger* on African scans than on MSD just missed after
-   correction (p 0.051), so "bigger under shift" is likely but not established.
+   correction (p 0.051), so "bigger under shift" is not established. On the other 60 African
+   patients (BraTS-SSA) the lead is only 0.021 [+0.009, +0.035], and over all 95 it is 0.035
+   [+0.019, +0.053]. The median gain on the 35 is 0.011, so a few failed 2D scans drive the mean.
 2. **Attention gates do nothing in 3D either.** Across three runs each, gated nnU-Net is level
    with plain nnU-Net on overall Dice (-0.001), small tumours, enhancing tumour and false alarms,
    on the MSD test and on fresh African scans. The gates are not dead: the finest gate is more
@@ -860,7 +918,8 @@ runs I expected four to survive (H32a, H32b, H35a, H35b) and called H34a a coin 
    spotlight seen in 2D in round 3. Outside the planned tests, gated nnU-Net was slightly ahead on
    BraTS-SSA (+0.004) and on children (+0.005), both with intervals just above zero. Those are
    small, unplanned and sit beside five planned nulls, so I read them as noise until retested.
-   Ten rounds in, no form of attention gate has moved whole-tumour Dice on this data.
+   Ten rounds in, no form of attention gate has raised whole-tumour Dice on this data.
+   Supervised gates lowered it on fresh African scans (-0.034) and on children's scans (-0.019).
 3. **The three-region gain is real on children, but it is not the extra labels.** The
    three-region model beats the plain model on children's tumours (+0.011, survives correction),
    but the control trained on whole tumour only does just as well (+0.001 between them). Whatever
@@ -880,6 +939,11 @@ profile are in [results/verdicts_round10.md](results/verdicts_round10.md).
 
 ## What this does not show
 
+- **A clean held-out score.** 41 of the 117 test patients have a copy of their scan in training
+  ([details](#duplicate-scans-in-the-test-set)). The 65-scan scores avoid that, but come from
+  models trained on data where some scans count twice.
+- **Whether the LGG set is fully unseen.** Its 110 patients come from TCGA, and BraTS 2016/17 also
+  drew on TCGA. MSD does not publish the mapping back to TCGA IDs, so overlap was not checked.
 - **No radiologist in the loop.** The original project refined segmentations with radiologist
   feedback. That cannot be reproduced from a public dataset. The boundary and distant
   error breakdown in [seg/metrics.py](seg/metrics.py) is a stand-in for the kinds of errors a
@@ -1039,6 +1103,12 @@ BraTS-PED). Put their `runs/` into `runs/` and the set metadata into `results/ro
 python scripts/analyze_round10.py
 ```
 
+To find the duplicate scans and rescore without them (`--rescore-only` needs no image data):
+
+```bash
+python scripts/clean_split.py
+```
+
 The exact package versions used are in `requirements-lock.txt`.
 
 `prepare_data.py` streams volumes out of the tar without extracting it and writes about 6 GB of
@@ -1097,7 +1167,7 @@ Each round's hypotheses were written down before its runs; the dates are in
 
 [2023-classification/](2023-classification/) holds the original 2023 version of this repository: three Kaggle
 notebooks that classify brain MRI slices as glioma, meningioma, pituitary tumour or no tumour,
-with a 6-layer CNN, VGG-16 and InceptionV3. That work is classification of whole images; the
+with small CNNs, InceptionV3 and EfficientNetB1. That work is classification of whole images; the
 project above is pixel-level segmentation and shares no code or data with it.
 
 ## References

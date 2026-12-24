@@ -112,3 +112,21 @@ def test_attention_net_overfits_a_tiny_batch():
     with torch.no_grad():
         d = overlap(m(x).numpy() > 0, t.numpy() > 0)["dice"]
     assert d > 0.8
+
+
+def test_duplicate_scans_are_found_and_dropped():
+    from scripts.clean_split import clean_test, match_pairs
+    rng = np.random.default_rng(0)
+    v = rng.normal(size=(4, 500)).astype(np.float32)
+    v[3] = v[1] + 0.004  # the same scan, stored with a different rounding
+    assert [(i, j) for i, j, _ in match_pairs(v)] == [(1, 3)]
+    pairs = [("a", "train", "b", "test"), ("c", "test", "d", "test"), ("e", "test", "f", "val"), ("g", "train", "h", "train")]
+    assert clean_test(pairs) == {"b", "d", "e"}
+
+
+def test_grouped_split_keeps_copies_together():
+    from scripts.prepare_data import duplicate_groups, split_of
+    first = duplicate_groups()
+    assert len(first) == 116 and not set(first) & set(first.values())
+    assert any(split_of(b) != split_of(a) for b, a in first.items())          # the published split did not
+    assert all(split_of(first.get(b, b)) == split_of(first.get(a, a)) for b, a in first.items())

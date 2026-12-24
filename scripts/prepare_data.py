@@ -38,6 +38,12 @@ def split_of(case, seed=0):
     return "test" if u < 0.2 else "val" if u < 0.3 else "train"
 
 
+def duplicate_groups(path=ROOT / "results/duplicates.csv"):
+    """Map each repeated scan to the first case ID of its pair (see scripts/clean_split.py)."""
+    pairs = pd.read_csv(path)
+    return {b: a for a, b in (sorted(p) for p in pairs[["case_a", "case_b"]].values.tolist())}
+
+
 def process(img, lab, size):
     img = img[..., CHANNELS].astype(np.float32)          # (240,240,155,3)
     brain = (img != 0).any(-1)
@@ -64,7 +70,10 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "data/slices"))
     ap.add_argument("--size", type=int, default=128)
     ap.add_argument("--limit", type=int, default=0, help="process only the first N cases (smoke test)")
+    ap.add_argument("--group-duplicates", action="store_true",
+                    help="keep both copies of a repeated scan in one split (the published runs did not)")
     a = ap.parse_args()
+    first_copy = duplicate_groups() if a.group_duplicates else {}
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
 
     tf = tarfile.open(a.tar)
@@ -85,7 +94,7 @@ def main():
         assert img.shape[:3] == lab.shape, (case, img.shape, lab.shape)
         assert np.allclose(zooms[:3], 1.0), (case, zooms)
         x, y, b, zs = process(img, lab, a.size)
-        s = split_of(case)
+        s = split_of(first_copy.get(case, case))
         files[s][0].write(np.ascontiguousarray(x).tobytes()); files[s][1].write(np.ascontiguousarray(y).tobytes())
         for k, z in enumerate(zs):
             rows[s].append({"case": case, "z": int(z), "tumour_px": int(y[k].sum()), "brain_px": int(b[k].sum())})
